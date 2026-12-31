@@ -6944,6 +6944,9 @@ open class MainActivityRuntime : ComponentActivity() {
         // launcher Settings and session token (clearing the exit
         // latch) before the launch is handled.
         com.armsx2.shell.ShellMode.applyIntent(intent)
+        // v0.12: a changed resolution preset must resize the
+        // present surface even when the view size did not change.
+        surface.value?.applyOutputScale()
         handleExternalLaunchIntent(intent)
     }
 

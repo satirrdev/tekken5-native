@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.10 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.12 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -50,7 +50,7 @@ import com.armsx2.R;
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_STARTUP_VIDEO = 47;
-    static final String VERSION = "0.10";
+    static final String VERSION = "0.12";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     FrameLayout root;
     LinearLayout overlay;
     TouchControlsView touchPreview;
+    FrameLayout layoutEditor; // fullscreen button-layout editor (v0.12)
     TextView diagnosticsView;
     String pendingLogText; // captured at SAVE LOG tap, written in onActivityResult
     File pendingIso, pendingBios; // prepared at Play, used after the startup video
@@ -130,6 +131,7 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         migrateV010Defaults();
+        migrateV012Defaults();
         buildHome();
     }
 
@@ -167,6 +169,33 @@ public class MainActivity extends Activity {
             ed.putBoolean("startup_video", true);
         ed.putBoolean("v010_defaults_migrated", true);
         ed.apply();
+    }
+
+    /**
+     * v0.12: resolution presets replace the upscale spinner. The
+     * old internal_res value maps to the nearest preset with an
+     * equivalent render height (1x -> Native PS2 448p, the old
+     * default, so nobody's render size changes silently; the
+     * smaller present surface is the new part).
+     */
+    void migrateV012Defaults() {
+        if (prefs.contains("resolution_preset")) return;
+        prefs.edit().putString("resolution_preset",
+            PerfStats.migrateResolutionPreset(
+                prefs.getString("internal_res", "1x"))).apply();
+    }
+
+    /** Panel size in px, landscape-normalised {long, short}. */
+    int[] panelSize() {
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        int w = Math.max(dm.widthPixels, dm.heightPixels);
+        int h = Math.min(dm.widthPixels, dm.heightPixels);
+        return new int[]{w, h};
+    }
+    String resolutionPreset() {
+        return PerfStats.resolutionPresetLabel(
+            prefs.getString("resolution_preset", PerfStats.RES_NATIVE_PS2));
     }
 
     void buildHome() {
@@ -545,8 +574,13 @@ public class MainActivity extends Activity {
     /** Effective Settings snapshot text (Diagnostics session record). */
     String settingsSnapshot() {
         return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Vulkan"))
-            + " \u00B7 Internal resolution "
-            + PerfStats.internalResolutionLabel(prefs.getString("internal_res", "1x"))
+            + " \u00B7 Resolution " + resolutionPreset()
+            + " (panel " + panelSize()[0] + "x" + panelSize()[1]
+            + ", output " + PerfStats.resolutionOutputOverride(
+                resolutionPreset(), panelSize()[0], panelSize()[1]) + ")"
+            + " \u00B7 Button layout "
+            + (prefs.getString(ControlLayout.PREF_KEY, "").isEmpty()
+                ? "default" : "custom")
             + " \u00B7 Frame skipping "
             + PerfStats.frameSkipLabel(prefs.getString("frame_skip", "1"))
             + " \u00B7 Aspect ratio "
@@ -592,6 +626,17 @@ public class MainActivity extends Activity {
             PerfStats.frameSkipValue(prefs.getString("frame_skip", "1")));
         i.putExtra(ShellContract.EXTRA_ASPECT_RATIO,
             PerfStats.aspectRatioCode(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH)));
+        // v0.12: resolution preset surface cap + editable button
+        // layout/style, forwarded by intent so the ":core" overlay
+        // never reads a stale SharedPreferences cache.
+        i.putExtra(ShellContract.EXTRA_OUTPUT_RESOLUTION,
+            PerfStats.resolutionOutputOverride(resolutionPreset(),
+                panelSize()[0], panelSize()[1]));
+        i.putExtra(ShellContract.EXTRA_CTL_LAYOUT,
+            prefs.getString(ControlLayout.PREF_KEY, ""));
+        i.putExtra(ShellContract.EXTRA_CTL_SIZE, prefs.getInt("ctl_size", 100));
+        i.putExtra(ShellContract.EXTRA_CTL_OPACITY,
+            prefs.getInt("ctl_opacity", 60));
         // Unique per Play press: lets the core distinguish this fresh
         // session from Android restoring the previous session's
         // intent after Exit (which must not boot the game again).
@@ -609,10 +654,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Settings internal resolution -> core upscale multiplier
-     *  (0.25x..8x, default 1x; the old "Auto" also means 1x). */
+    /** Resolution preset -> core upscale multiplier (render height
+     *  = preset height; Native device = panel short side). */
     float coreUpscaleValue() {
-        return PerfStats.upscaleValue(prefs.getString("internal_res", "1x"));
+        return PerfStats.resolutionUpscale(resolutionPreset(), panelSize()[1]);
     }
 
     /** Settings EE cycle scale -> core EECycleRate step (-3=50%, -1=75%, 0=100%). */
@@ -1014,8 +1059,23 @@ public class MainActivity extends Activity {
         GpuProbe.Result gpu = GpuProbe.probe();
         spinnerRow(gfx, "Renderer", "renderer",
             new String[]{"Vulkan", "Auto", "OpenGL"}, "Vulkan");
-        spinnerRow(gfx, "Internal resolution (upscale)", "internal_res",
-            PerfStats.UPSCALE_OPTIONS, "1x");
+        spinnerRow(gfx, "Resolution", "resolution_preset",
+            PerfStats.RESOLUTION_OPTIONS, PerfStats.RES_NATIVE_PS2);
+        TextView resNote = tv("Resolution presets set the render "
+            + "height and cap the output surface at the same height, "
+            + "so the phone's display hardware does the final upscale "
+            + "instead of the GPU presenting a full-panel frame (the "
+            + "double work that hurts low-end phones). Your panel is "
+            + panelSize()[0] + "x" + panelSize()[1] + ": Native device "
+            + "renders about " + Math.round(640f * panelSize()[1] / 448f)
+            + "x" + panelSize()[1] + " (the PS2 picture is not "
+            + "square-pixel, so exact panel size on both axes is not "
+            + "possible). Native PS2 (448p) is the old 1x default; "
+            + "360p/240p/144p render fewer pixels for more fps; "
+            + "720p and up render more and will be slower here.",
+            13, 0xFFBBBBBB, false);
+        resNote.setPadding(0, dp(4), 0, dp(6));
+        gfx.addView(resNote);
         spinnerRow(gfx, "Frame skipping", "frame_skip",
             new String[]{"Off", "1", "2", "3", "4", "5"}, "1");
         spinnerRow(gfx, "Aspect ratio", "aspect_ratio",
@@ -1030,15 +1090,16 @@ public class MainActivity extends Activity {
         switchRow(gfx, "Mute", "mute", false);
         TextView perfNote = tv("Every setting above is forwarded to the "
             + "ARMSX2 core when Play is pressed and applied to its real "
-            + "config before the game boots. The defaults (Vulkan, 1x "
-            + "upscale, frame skipping 1, Stretch aspect, EE cycle scale "
+            + "config before the game boots. The defaults (Vulkan, "
+            + "Native PS2 448p resolution, frame skipping 1, Stretch "
+            + "aspect, EE cycle scale "
             + "50%) are applied on every Play together with the locked "
             + "core defaults. Frame skipping 1 presents 1 of every 2 "
             + "frames: it can raise the presented frame rate on weak "
             + "phones, but motion looks less smooth; Off presents every "
-            + "frame. Higher upscale values (2x and up) are very heavy "
+            + "frame. Higher resolutions (720p and up) are very heavy "
             + "for a Mali-G57-class GPU and will drop the frame rate; "
-            + "0.25x is the fastest option if you need more fps. Fast "
+            + "144p is the fastest option if you need more fps. Fast "
             + "boot skips the BIOS startup animation and boots straight "
             + "into the game (a BIOS file is still used; see BIOS "
             + "below). EE cycle scale 50% underclocks the emulated EE "
@@ -1131,6 +1192,25 @@ public class MainActivity extends Activity {
             () -> { if (touchPreview != null) touchPreview.invalidate(); });
         sliderRow(ctl, "Controls size", "ctl_size", 100, 160,
             () -> { if (touchPreview != null) touchPreview.invalidate(); });
+        Button editLayout = btn("Edit button layout", ACCENT, Color.WHITE);
+        editLayout.setOnClickListener(v -> showLayoutEditor());
+        LinearLayout.LayoutParams elLp =
+            new LinearLayout.LayoutParams(-1, dp(54));
+        elLp.setMargins(0, dp(12), 0, 0);
+        ctl.addView(editLayout, elLp);
+        Button resetLayout = btn("Reset button layout",
+            Color.TRANSPARENT, 0xFFFF6B6B);
+        resetLayout.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle("Reset button layout?")
+            .setMessage("All buttons return to their default positions and sizes.")
+            .setPositiveButton("Reset", (d, w) -> {
+                prefs.edit().remove(ControlLayout.PREF_KEY).commit();
+                if (touchPreview != null) touchPreview.reloadLayout();
+            }).setNegativeButton("Cancel", null).show());
+        LinearLayout.LayoutParams rlLp =
+            new LinearLayout.LayoutParams(-1, dp(50));
+        rlLp.setMargins(0, dp(8), 0, 0);
+        ctl.addView(resetLayout, rlLp);
         TextView cnote = tv("Full DualShock 2 layout: D-pad and left analog stick on the "
             + "left, Triangle/Circle/Cross/Square and the right analog stick on the right, "
             + "L2/L1 and R1/R2 triggers at the top, Select/Start in the middle. "
@@ -1280,6 +1360,14 @@ public class MainActivity extends Activity {
         } else {
             s.append("ISO: not imported yet\n");
         }
+        s.append("\nINPUT\n");
+        s.append("Overlay: DualShock 2 touch layout (")
+         .append(prefs.getString(ControlLayout.PREF_KEY, "").isEmpty()
+             ? "default positions" : "custom positions")
+         .append("), port 1 forced to DualShock2, multitap off. ")
+         .append("If buttons light up red but the game does not "
+             + "react, check the core log below for 'pad input' / "
+             + "'pad write failed' lines.\n");
         s.append("\nSETTINGS FORWARDED TO THE CORE AT PLAY\n");
         s.append(settingsSnapshot()).append('\n');
         appendSessionSection(s);
@@ -1384,6 +1472,102 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return "Could not read the core log: " + e.getMessage() + "\n";
         }
+    }
+
+    // ---------- Button layout editor (v0.12) ----------
+    /**
+     * Fullscreen editor over the home screen: the same
+     * TouchControlsView in edit mode at exact in-game geometry
+     * (the Settings preview is smaller and not WYSIWYG). Drag a
+     * group (D-pad, face diamond, triggers, Select/Start, sticks)
+     * or switch to Single buttons; the Size slider scales the
+     * selected unit. Every change is committed to prefs at once
+     * and forwarded to the game overlay by intent extra at Play.
+     */
+    void showLayoutEditor() {
+        if (layoutEditor != null) return;
+        layoutEditor = new FrameLayout(this);
+        layoutEditor.setBackgroundColor(0xFF0A0A0C);
+        TouchControlsView editor = new TouchControlsView(this);
+        editor.reloadLayout();
+        editor.setEditMode(true, false);
+        layoutEditor.addView(editor, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), dp(6), dp(16), dp(6));
+        bar.setBackgroundColor(0xE6141416);
+        TextView title = tv("Edit button layout", 17, Color.WHITE, true);
+        bar.addView(title);
+        TextView selected = tv("  Drag a button group", 14, 0xFFBBBBBB, false);
+        bar.addView(selected, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button mode = btn("Groups", 0xFF1C1C20, Color.WHITE);
+        bar.addView(mode, new LinearLayout.LayoutParams(dp(150), dp(48)));
+        TextView sizeLabel = tv(" Size", 14, Color.WHITE, false);
+        bar.addView(sizeLabel);
+        SeekBar size = new SeekBar(this);
+        size.setMax(90); // 70..160%
+        size.setProgress(30);
+        size.setEnabled(false);
+        bar.addView(size, new LinearLayout.LayoutParams(dp(220), dp(48)));
+        TextView sizeVal = tv("100%", 14, Color.WHITE, false);
+        bar.addView(sizeVal, new LinearLayout.LayoutParams(dp(70), -2));
+        Button reset = btn("Reset", Color.TRANSPARENT, 0xFFFF6B6B);
+        bar.addView(reset, new LinearLayout.LayoutParams(dp(130), dp(48)));
+        Button done = btn("Done", ACCENT, Color.WHITE);
+        bar.addView(done, new LinearLayout.LayoutParams(dp(140), dp(48)));
+        FrameLayout.LayoutParams barLp =
+            new FrameLayout.LayoutParams(-1, dp(60), Gravity.TOP);
+        layoutEditor.addView(bar, barLp);
+
+        final boolean[] single = {false};
+        mode.setOnClickListener(v -> {
+            single[0] = !single[0];
+            mode.setText(single[0] ? "Single buttons" : "Groups");
+            editor.setEditSingle(single[0]);
+        });
+        editor.setLayoutEditListener(new TouchControlsView.LayoutEditListener() {
+            public void onLayoutEdited(String serialized) {
+                if (serialized.isEmpty())
+                    prefs.edit().remove(ControlLayout.PREF_KEY).commit();
+                else
+                    prefs.edit().putString(ControlLayout.PREF_KEY, serialized)
+                        .commit();
+            }
+            public void onEditSelectionChanged(String unit, int scalePermille) {
+                selected.setText("  Selected: " + unit);
+                size.setEnabled(true);
+                size.setProgress(scalePermille / 10 - 70);
+                sizeVal.setText((scalePermille / 10) + "%");
+            }
+        });
+        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int prog, boolean user) {
+                sizeVal.setText((prog + 70) + "%");
+                if (user) editor.setSelectedScale((prog + 70) * 10);
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        reset.setOnClickListener(v -> {
+            editor.resetLayout();
+            selected.setText("  Layout reset to default");
+            size.setEnabled(false);
+        });
+        done.setOnClickListener(v -> closeLayoutEditor());
+        root.addView(layoutEditor, new FrameLayout.LayoutParams(-1, -1));
+        layoutEditor.bringToFront();
+    }
+    void closeLayoutEditor() {
+        if (layoutEditor == null) return;
+        root.removeView(layoutEditor);
+        layoutEditor = null;
+        if (touchPreview != null) touchPreview.reloadLayout();
+    }
+    @Override public void onBackPressed() {
+        if (layoutEditor != null) { closeLayoutEditor(); return; }
+        super.onBackPressed();
     }
 
     // ---------- Diagnostics log export (COPY LOG / SAVE LOG) ----------

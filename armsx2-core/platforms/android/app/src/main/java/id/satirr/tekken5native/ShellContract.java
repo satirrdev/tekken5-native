@@ -53,4 +53,20 @@ public final class ShellContract {
     public static final String EXTRA_ASPECT_RATIO = "id.satirr.tekken5native.ASPECT_RATIO";
     /** Unique token for this Play press (long). */
     public static final String EXTRA_SESSION_TOKEN = "id.satirr.tekken5native.SESSION_TOKEN";
+    /** Present-surface cap for the resolution preset: "auto" or
+     *  "WxH" (OutputSettings.screenResOverride, v0.12). Below the
+     *  panel height the hardware composer does the final upscale
+     *  instead of a full-panel GPU present pass. */
+    public static final String EXTRA_OUTPUT_RESOLUTION =
+        "id.satirr.tekken5native.OUTPUT_RESOLUTION";
+    /** Editable button layout string (ControlLayout, "" = default).
+     *  Sent by intent because SharedPreferences caches are
+     *  per-process: the ":core" overlay would otherwise read a
+     *  stale layout/size/opacity after an edit in the launcher. */
+    public static final String EXTRA_CTL_LAYOUT =
+        "id.satirr.tekken5native.CTL_LAYOUT";
+    public static final String EXTRA_CTL_SIZE =
+        "id.satirr.tekken5native.CTL_SIZE";
+    public static final String EXTRA_CTL_OPACITY =
+        "id.satirr.tekken5native.CTL_OPACITY";
 }

@@ -192,6 +192,101 @@ public final class PerfStats {
         return Math.round(upscaleValue(pref) * 1000f);
     }
 
+    // Resolution presets (v0.12): the user asked for device-native
+    // and 144p..4K choices because on a low-end phone rendering at
+    // one size and letting the GPU upscale to the panel is work
+    // done twice. The core has no absolute render resolution: the
+    // render target is the PS2 native resolution times one scalar
+    // (upscaleFloat), and the present surface can be capped with
+    // OutputSettings.screenResOverride ("auto" or "WxH"), which
+    // hands the final upscale to the hardware composer. A preset
+    // therefore sets BOTH: multiplier = presetHeight / 448 (the
+    // NTSC interlaced native height; Tekken 5 USA basis, nominal
+    // labels) and, below the panel height, a surface override at
+    // the preset height keeping the panel aspect. "Native device"
+    // = render height equals the panel's short side and the
+    // surface is the panel itself; on a 1528x720 panel that is
+    // ~1028x720 render (the PS2 picture is not square-pixel, so
+    // 1:1 on both axes is impossible with one scalar). Default
+    // stays the old 1x equivalent, "Native PS2 (448p)", whose
+    // smaller present surface already removes the full-panel
+    // upscale pass; 360p/240p/144p render fewer pixels for fps.
+    public static final String RES_NATIVE_PS2 = "Native PS2 (448p)";
+    public static final String RES_NATIVE_DEVICE = "Native device";
+    public static final String[] RESOLUTION_OPTIONS = {
+        "144p", "240p", "360p", RES_NATIVE_PS2, "480p", "720p",
+        "1080p", "1440p", "4K (2160p)", RES_NATIVE_DEVICE,
+    };
+    public static final int NATIVE_PS2_HEIGHT = 448;
+
+    /** Preset render height in px, or -1 for Native device/unknown. */
+    public static int resolutionPresetHeight(String pref) {
+        if (pref == null) return NATIVE_PS2_HEIGHT;
+        switch (pref.trim()) {
+            case "144p": return 144;
+            case "240p": return 240;
+            case "360p": return 360;
+            case RES_NATIVE_PS2: return NATIVE_PS2_HEIGHT;
+            case "480p": return 480;
+            case "720p": return 720;
+            case "1080p": return 1080;
+            case "1440p": return 1440;
+            case "4K (2160p)": return 2160;
+            case RES_NATIVE_DEVICE: return -1;
+            default: return NATIVE_PS2_HEIGHT;
+        }
+    }
+
+    public static boolean isResolutionPreset(String pref) {
+        if (pref == null) return false;
+        for (String o : RESOLUTION_OPTIONS) if (o.equals(pref.trim())) return true;
+        return false;
+    }
+
+    /** Canonical preset label (unknown values fall back to 448p). */
+    public static String resolutionPresetLabel(String pref) {
+        return isResolutionPreset(pref) ? pref.trim() : RES_NATIVE_PS2;
+    }
+
+    /**
+     * Core upscale multiplier for a preset on a panel whose short
+     * side is panelShortPx. Native device matches the panel height.
+     */
+    public static float resolutionUpscale(String pref, int panelShortPx) {
+        int h = resolutionPresetHeight(pref);
+        if (h < 0) h = Math.max(144, panelShortPx);
+        return Math.max(0.25f, Math.min(8.0f, h / (float) NATIVE_PS2_HEIGHT));
+    }
+
+    /**
+     * Present-surface override for a preset: below the panel
+     * height, "WxH" at the preset height keeping the panel aspect
+     * (the hardware composer upscales the last step); at or above
+     * the panel, "auto" (the panel itself, one present pass).
+     */
+    public static String resolutionOutputOverride(String pref,
+            int panelW, int panelH) {
+        int h = resolutionPresetHeight(pref);
+        if (h < 0 || panelW <= 0 || panelH <= 0 || h >= panelH) return "auto";
+        int w = Math.max(64, Math.round(panelW * (h / (float) panelH)));
+        return w + "x" + h;
+    }
+
+    /** Migrate a v0.10/v0.11 upscale pref ("0.25x".."8x") to the
+     *  nearest preset with an equivalent render height. */
+    public static String migrateResolutionPreset(String internalResPref) {
+        float target = upscaleValue(internalResPref) * NATIVE_PS2_HEIGHT;
+        String best = RES_NATIVE_PS2;
+        float bestDiff = Float.MAX_VALUE;
+        for (String o : RESOLUTION_OPTIONS) {
+            int h = resolutionPresetHeight(o);
+            if (h < 0) continue;
+            float diff = Math.abs(h - target);
+            if (diff < bestDiff) { bestDiff = diff; best = o; }
+        }
+        return best;
+    }
+
     // EE cycle scale pref "ee_cycle_scale" (stage 8): 100% (default,
     // neutral) / 75% / 50%, forwarded to the ARMSX2 core in
     // the core EECycleRate step at Play. The shell does not apply

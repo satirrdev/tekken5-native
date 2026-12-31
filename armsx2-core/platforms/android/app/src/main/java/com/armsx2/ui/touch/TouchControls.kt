@@ -469,6 +469,19 @@ object TouchControls {
 
     fun reapplyPressureToHeldButtons() = outputs.refresh()
 
+    /**
+     * Tekken 5 Native shell overlay (v0.12): the launcher's own
+     * DualShock 2 touch overlay writes through this merge layer
+     * (owner "shell-touch", port 0) instead of raw JNI, so a
+     * release from another source (boot-hold, physical pad, gyro)
+     * can never release a button the shell overlay is holding.
+     * [range] is the press magnitude 0..32767 (0 with pressed=false
+     * is the release; see PadOutputs).
+     */
+    fun shellPadSet(code: Int, down: Boolean, range: Int) {
+        outputs.set("shell-touch", 0, code, down, range)
+    }
+
     fun resetPadOutputs() {
         macroRunnables.values.forEach { macroHandler.removeCallbacks(it) }
         macroRunnables.clear()

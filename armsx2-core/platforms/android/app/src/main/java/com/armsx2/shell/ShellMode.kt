@@ -77,6 +77,17 @@ object ShellMode {
     private var padInput: CorePadInput? = null
     private var pauseDialog: AlertDialog? = null
 
+    // v0.12: overlay style/layout forwarded by intent extras from
+    // the launcher (SharedPreferences caches are per-process, so
+    // reading ctl_* prefs here could serve a stale layout after
+    // an edit). Applied in attachOverlay and re-applied when a
+    // fresh Play arrives via onNewIntent on the living activity.
+    @Volatile private var ctlLayout: String = ""
+    @Volatile private var ctlSize: Int = 100
+    @Volatile private var ctlOpacity: Int = 60
+    @Volatile private var outputResolution: String = "auto"
+    private var controlsView: TouchControlsView? = null
+
     /**
      * Settings keys our launcher owns; per-game overrides of these
      * are dropped on every Play. Names are the flat JSON keys of
@@ -95,6 +106,8 @@ object ShellMode {
         "enableNoInterlacingPatches", "stretchY",
         "eeCycleSkip", "vu1ThreadChoice", "vu1Instant", "fastCDVD",
         "frameLimitEnable", "nominalSpeedPercent",
+        // v0.12 resolution preset surface cap (hwScaler forced 0)
+        "hwScaler", "screenResOverride",
     )
 
     /**
@@ -114,6 +127,17 @@ object ShellMode {
             sessionToken = token
             shellExited = false
         }
+
+        ctlLayout = intent.getStringExtra(ShellContract.EXTRA_CTL_LAYOUT) ?: ""
+        ctlSize = intent.getIntExtra(ShellContract.EXTRA_CTL_SIZE, 100)
+        ctlOpacity = intent.getIntExtra(ShellContract.EXTRA_CTL_OPACITY, 60)
+        outputResolution = intent.getStringExtra(
+            ShellContract.EXTRA_OUTPUT_RESOLUTION)
+            ?.takeIf { it == "auto" || it.matches(Regex("[0-9]{2,4}x[0-9]{2,4}")) }
+            ?: "auto"
+        // A fresh Play on the still-alive activity must restyle the
+        // already-attached overlay, not keep the previous session's.
+        controlsView?.setControlStyle(ctlSize, ctlOpacity, ctlLayout)
 
         // The launcher prepared the BIOS file and the game image, so
         // setup is complete by construction; the wizard must never run.
@@ -192,6 +216,13 @@ object ShellMode {
                     fmvAspectRatio = 0, // Off
                     stretchY = 100,
                     orientation = 1, // landscape, like our launcher
+                    // v0.12 resolution preset: cap the present
+                    // surface at the preset height (hardware
+                    // composer upscales the last step) instead of
+                    // a full-panel GPU present pass. hwScaler is
+                    // forced 0 so the two output levers never stack.
+                    hwScaler = 0,
+                    screenResOverride = outputResolution,
                 ),
                 osd = g.osd.copy(
                     osdShowFps = intent.getBooleanExtra(
@@ -211,7 +242,10 @@ object ShellMode {
                 "upscale=${intent.getFloatExtra(ShellContract.EXTRA_UPSCALE, 1.0f)} " +
                 "frameSkip=${intent.getIntExtra(ShellContract.EXTRA_FRAME_SKIP, 1)} " +
                 "aspect=${intent.getIntExtra(ShellContract.EXTRA_ASPECT_RATIO, 0)} " +
-                "fastBoot=${intent.getBooleanExtra(ShellContract.EXTRA_FAST_BOOT, true)}",
+                "fastBoot=${intent.getBooleanExtra(ShellContract.EXTRA_FAST_BOOT, true)} " +
+                "outputRes=$outputResolution ctlLayout=" +
+                (if (ctlLayout.isEmpty()) "default" else "custom") +
+                " ctlSize=$ctlSize ctlOpacity=$ctlOpacity",
         )
     }
 
@@ -236,7 +270,26 @@ object ShellMode {
             NativeApp.setSetting("EmuCore", "WarnAboutUnsafeSettings", "bool", "true")
             NativeApp.setSetting("Framerate", "TurboScalar", "float", "2.0")
             NativeApp.setSetting("Framerate", "SlomoScalar", "float", "1.0")
+            // v0.12 input fix: force controller port 1 to a
+            // DualShock2 with multitap off, every Play, before the
+            // VM boots. The shell never wrote Pad1 before, so an
+            // inherited INI (e.g. from the v0.8 frontend era)
+            // storing Pad1/Type=None made every overlay press fall
+            // into a pad the game never reads: buttons showed and
+            // lit up, nothing reached the game. Pad2..Pad8 were
+            // already forced by the runtime; port 0 was the hole.
+            NativeApp.setSetting("Pad1", "Type", "string", "DualShock2")
+            NativeApp.setSetting("Pad1", "AxisScale", "float", "1.33")
+            NativeApp.setSetting("Pad1", "ButtonDeadzone", "float", "0")
+            NativeApp.setSetting("Pad", "MultitapPort1", "bool", "false")
+            NativeApp.setSetting("Pad", "MultitapPort2", "bool", "false")
             NativeApp.commitSettings()
+            android.util.Log.i(
+                "Tekken5Native",
+                "pad config forced: Pad1=DualShock2 multitap off; " +
+                    "last overlay input: " + CorePadInput.lastInput +
+                    " events=" + CorePadInput.inputEvents,
+            )
         }.onFailure {
             android.util.Log.w("Tekken5Native", "shell native defaults failed", it)
         }
@@ -319,10 +372,21 @@ object ShellMode {
      */
     fun attachOverlay(activity: Activity) {
         if (!active) return
+        if (controlsView != null) {
+            // Already attached (activity recreated in-process):
+            // restyle and keep it on top instead of stacking a
+            // second overlay.
+            controlsView?.setControlStyle(ctlSize, ctlOpacity, ctlLayout)
+            controlsView?.bringToFront()
+            return
+        }
         val input = CorePadInput()
         padInput = input
         val controls = TouchControlsView(activity)
         controls.setListener(input)
+        controls.isClickable = true
+        controls.setControlStyle(ctlSize, ctlOpacity, ctlLayout)
+        controlsView = controls
         activity.addContentView(
             controls,
             FrameLayout.LayoutParams(
@@ -342,6 +406,8 @@ object ShellMode {
         )
         lp.topMargin = (10 * density).toInt()
         activity.addContentView(pause, lp)
+        controls.bringToFront()
+        pause.bringToFront()
     }
 
     /**

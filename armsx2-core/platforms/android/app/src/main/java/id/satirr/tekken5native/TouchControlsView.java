@@ -54,10 +54,30 @@ public class TouchControlsView extends View {
     Listener listener;
     boolean previewMode; // Settings preview: smaller, inside a panel
 
+    // v0.12 editable layout. In the game (":core" process) the style
+    // arrives via intent extras (setControlStyle) because
+    // SharedPreferences caches are per-process and would go stale;
+    // in the launcher (preview/editor) prefs are read directly.
+    ControlLayout.Layout layout = new ControlLayout.Layout();
+    int styleSizePct = -1, styleOpacityPct = -1; // -1 = read prefs
+    boolean editMode;          // layout editor: drag units, no game input
+    boolean editSingle;        // false = drag groups, true = single buttons
+    String editSelected;       // unit being edited (for the size slider)
+    public interface LayoutEditListener {
+        void onLayoutEdited(String serialized);
+        void onEditSelectionChanged(String unit, int scalePermille);
+    }
+    LayoutEditListener editListener;
+    int editPointerId = -1;
+    String editDragUnit;
+    float editGrabDx, editGrabDy; // finger offset from unit centre, px
+    int editStartDx, editStartDy; // unit offset at drag start (cancel)
+
     // Layout (recomputed in layoutControls()).
     final Map<String, RectF> rects = new LinkedHashMap<>();
     final Set<String> circleButtons = new HashSet<>();
     float leftStickX, leftStickY, rightStickX, rightStickY, stickBaseR, stickKnobR;
+    float leftBaseR, rightBaseR; // per-stick radius after layout scale
 
     // Touch state, keyed by pointer id.
     final Set<String> pressed = new HashSet<>();
@@ -81,13 +101,64 @@ public class TouchControlsView extends View {
     }
 
     public void setListener(Listener l) { listener = l; }
-    public void setPreviewMode(boolean p) { previewMode = p; }
+    public void setPreviewMode(boolean p) { previewMode = p; reloadLayout(); }
+    public void setLayoutEditListener(LayoutEditListener l) { editListener = l; }
+
+    /** Style forwarded from the launcher at Play (intent extras). */
+    public void setControlStyle(int sizePct, int opacityPct, String layoutString) {
+        styleSizePct = sizePct;
+        styleOpacityPct = opacityPct;
+        layout = ControlLayout.parse(layoutString);
+        invalidate();
+    }
+
+    /** Re-read the saved layout from prefs (launcher preview/editor). */
+    public void reloadLayout() {
+        if (styleSizePct < 0)
+            layout = ControlLayout.parse(prefs.getString(ControlLayout.PREF_KEY, ""));
+        invalidate();
+    }
+
+    public void setEditMode(boolean edit, boolean single) {
+        editMode = edit;
+        editSingle = single;
+        if (edit) releaseAll();
+        invalidate();
+    }
+    public void setEditSingle(boolean single) { editSingle = single; invalidate(); }
+    public boolean isEditMode() { return editMode; }
+    public String editSelectedUnit() { return editSelected; }
+    public String serializedLayout() { return ControlLayout.serialize(layout); }
+    public void resetLayout() {
+        layout = new ControlLayout.Layout();
+        editSelected = null;
+        invalidate();
+        if (editListener != null) editListener.onLayoutEdited("");
+    }
+    /** Size slider in the editor: scale of the selected unit. */
+    public void setSelectedScale(int scalePermille) {
+        if (editSelected == null) return;
+        ControlLayout.Unit u = layout.get(editSelected);
+        layout.set(editSelected, u.dx, u.dy, scalePermille);
+        invalidate();
+        if (editListener != null)
+            editListener.onLayoutEdited(serializedLayout());
+    }
+    public int selectedScale() {
+        return editSelected == null ? 1000 : layout.get(editSelected).scale;
+    }
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
     float scale() {
-        float user = Math.max(0.7f, Math.min(1.6f, prefs.getInt("ctl_size", 100) / 100f));
+        int pct = styleSizePct >= 0 ? styleSizePct : prefs.getInt("ctl_size", 100);
+        float user = Math.max(0.7f, Math.min(1.6f, pct / 100f));
         return user * (previewMode ? 0.66f : 1f);
+    }
+    int opacityAlpha() {
+        int pct = styleOpacityPct >= 0 ? styleOpacityPct
+            : prefs.getInt("ctl_opacity", 60);
+        return (int) (255 * Math.max(0.15f, Math.min(1f, pct / 100f)));
     }
 
     void layoutControls() {
@@ -127,6 +198,80 @@ public class TouchControlsView extends View {
         float pw = dp(64) * s, ph = dp(26) * s, py = h * 0.68f;
         addRect("SELECT", w / 2f - pw - dp(8) * s, py - ph / 2, w / 2f - dp(8) * s, py + ph / 2);
         addRect("START", w / 2f + dp(8) * s, py - ph / 2, w / 2f + pw + dp(8) * s, py + ph / 2);
+        leftBaseR = rightBaseR = stickBaseR;
+        applyLayoutOffsets(w, h);
+    }
+
+    /**
+     * Apply the editable layout (v0.12) over the default anchors:
+     * each element centre moves by its effective per-mille offset
+     * (group + single) and its size scales around that centre; a
+     * group scale also spreads its members from the group centre.
+     * With an empty layout this is an exact no-op, so the default
+     * positions are identical to v0.11. Centres are clamped so the
+     * element stays inside the view.
+     */
+    void applyLayoutOffsets(float w, float h) {
+        if (!layout.isCustom() || w <= 0 || h <= 0) return;
+        // Group centres from the default anchors, before any move.
+        Map<String, float[]> groupCentre = new HashMap<>();
+        for (String g : ControlLayout.GROUPS) {
+            float[] c = defaultGroupCentre(g);
+            if (c != null) groupCentre.put(g, c);
+        }
+        for (Map.Entry<String, RectF> e : rects.entrySet()) {
+            String name = e.getKey();
+            RectF r = e.getValue();
+            int[] eff = ControlLayout.effective(layout, name);
+            String group = ControlLayout.groupOf(name);
+            ControlLayout.Unit gu = group != null
+                ? layout.get(group) : new ControlLayout.Unit();
+            float cx = r.centerX(), cy = r.centerY();
+            float[] gc = group != null ? groupCentre.get(group) : null;
+            if (gc != null && gu.scale != 1000) {
+                float gs = gu.scale / 1000f;
+                cx = gc[0] + (cx - gc[0]) * gs;
+                cy = gc[1] + (cy - gc[1]) * gs;
+            }
+            cx += eff[0] / 1000f * w;
+            cy += eff[1] / 1000f * h;
+            float sc = eff[2] / 1000f;
+            float hw = r.width() / 2f * sc, hh = r.height() / 2f * sc;
+            cx = clampCentre(cx, hw, w);
+            cy = clampCentre(cy, hh, h);
+            r.set(cx - hw, cy - hh, cx + hw, cy + hh);
+        }
+        int[] le = ControlLayout.effectiveStick(layout, true);
+        int[] re = ControlLayout.effectiveStick(layout, false);
+        leftBaseR = stickBaseR * le[2] / 1000f;
+        rightBaseR = stickBaseR * re[2] / 1000f;
+        leftStickX = clampCentre(leftStickX + le[0] / 1000f * w, leftBaseR, w);
+        leftStickY = clampCentre(leftStickY + le[1] / 1000f * h, leftBaseR, h);
+        rightStickX = clampCentre(rightStickX + re[0] / 1000f * w, rightBaseR, w);
+        rightStickY = clampCentre(rightStickY + re[1] / 1000f * h, rightBaseR, h);
+    }
+    float clampCentre(float c, float half, float size) {
+        float margin = dp(4);
+        if (half * 2 + margin * 2 >= size) return size / 2f;
+        return Math.max(half + margin, Math.min(size - half - margin, c));
+    }
+    /** Default centre of a group unit, or null for sticks. */
+    float[] defaultGroupCentre(String group) {
+        float sx = 0, sy = 0; int n = 0;
+        for (Map.Entry<String, RectF> e : rects.entrySet()) {
+            if (!group.equals(ControlLayout.groupOf(e.getKey()))) continue;
+            if (e.getKey().equals("CENTER")) continue;
+            sx += e.getValue().centerX(); sy += e.getValue().centerY(); n++;
+        }
+        return n == 0 ? null : new float[]{sx / n, sy / n};
+    }
+    /** Current centre of an editable unit (after layout offsets). */
+    float[] unitCentre(String unit) {
+        if (unit.equals("LSTICK")) return new float[]{leftStickX, leftStickY};
+        if (unit.equals("RSTICK")) return new float[]{rightStickX, rightStickY};
+        RectF r = rects.get(unit);
+        if (r != null) return new float[]{r.centerX(), r.centerY()};
+        return defaultGroupCentre(unit);
     }
     void addCircle(String name, float cx, float cy, float r) {
         rects.put(name, new RectF(cx - r, cy - r, cx + r, cy + r));
@@ -141,8 +286,7 @@ public class TouchControlsView extends View {
         super.onDraw(c);
         layoutControls();
         float s = scale();
-        int alpha = (int) (255 * Math.max(0.15f,
-            Math.min(1f, prefs.getInt("ctl_opacity", 60) / 100f)));
+        int alpha = editMode ? 235 : opacityAlpha();
         stroke.setStrokeWidth(dp(2));
         for (Map.Entry<String, RectF> e : rects.entrySet()) {
             String name = e.getKey();
@@ -171,9 +315,10 @@ public class TouchControlsView extends View {
             }
         }
         drawStick(c, leftStickX, leftStickY, knobLX, knobLY, "L3",
-            pressed.contains("L3"), alpha, s);
+            pressed.contains("L3"), alpha, s, leftBaseR);
         drawStick(c, rightStickX, rightStickY, knobRX, knobRY, "R3",
-            pressed.contains("R3"), alpha, s);
+            pressed.contains("R3"), alpha, s, rightBaseR);
+        if (editMode) drawEditGuides(c);
     }
 
     /** Own vector drawing of the four face symbols. */
@@ -210,16 +355,17 @@ public class TouchControlsView extends View {
     }
 
     void drawStick(Canvas c, float cx, float cy, float kx, float ky,
-                   String clickLabel, boolean clickOn, int alpha, float s) {
+                   String clickLabel, boolean clickOn, int alpha, float s,
+                   float baseR) {
         fill.setColor(0xFF222226);
         fill.setAlpha(alpha);
         stroke.setAlpha(alpha);
-        c.drawCircle(cx, cy, stickBaseR, fill);
-        c.drawCircle(cx, cy, stickBaseR, stroke);
+        c.drawCircle(cx, cy, baseR, fill);
+        c.drawCircle(cx, cy, baseR, stroke);
         // Crosshair guides inside the base.
         stroke.setAlpha(alpha / 2);
-        c.drawLine(cx - stickBaseR * 0.8f, cy, cx + stickBaseR * 0.8f, cy, stroke);
-        c.drawLine(cx, cy - stickBaseR * 0.8f, cx, cy + stickBaseR * 0.8f, stroke);
+        c.drawLine(cx - baseR * 0.8f, cy, cx + baseR * 0.8f, cy, stroke);
+        c.drawLine(cx, cy - baseR * 0.8f, cx, cy + baseR * 0.8f, stroke);
         fill.setColor(clickOn ? ACCENT : 0xFF3A3A40);
         fill.setAlpha(clickOn ? 255 : Math.min(255, alpha + 60));
         stroke.setAlpha(255);
@@ -227,7 +373,7 @@ public class TouchControlsView extends View {
         c.drawCircle(cx + kx, cy + ky, stickKnobR, stroke);
         text.setAlpha(200);
         text.setTextSize(dp(10) * s);
-        c.drawText(clickLabel, cx, cy + stickBaseR + dp(13) * s, text);
+        c.drawText(clickLabel, cx, cy + baseR + dp(13) * s, text);
     }
 
     String labelFor(String name) {
@@ -244,6 +390,7 @@ public class TouchControlsView extends View {
     // ---------- Multi-touch ----------
     @Override public boolean onTouchEvent(MotionEvent ev) {
         layoutControls();
+        if (editMode) return onEditTouch(ev);
         int action = ev.getActionMasked();
         int index = ev.getActionIndex();
         switch (action) {
@@ -303,9 +450,9 @@ public class TouchControlsView extends View {
 
     /** Which stick base (if any) a point grabs; generous grab radius. */
     String stickAt(float x, float y) {
-        float grab = stickBaseR * 1.35f;
-        if (dist2(x, y, leftStickX, leftStickY) <= grab * grab) return "L";
-        if (dist2(x, y, rightStickX, rightStickY) <= grab * grab) return "R";
+        float gl = leftBaseR * 1.35f, gr = rightBaseR * 1.35f;
+        if (dist2(x, y, leftStickX, leftStickY) <= gl * gl) return "L";
+        if (dist2(x, y, rightStickX, rightStickY) <= gr * gr) return "R";
         return null;
     }
     static float dist2(float x, float y, float cx, float cy) {
@@ -317,7 +464,8 @@ public class TouchControlsView extends View {
         float cx = stick.equals("L") ? leftStickX : rightStickX;
         float cy = stick.equals("L") ? leftStickY : rightStickY;
         float dx = x - cx, dy = y - cy;
-        float max = stickBaseR - stickKnobR * 0.35f;
+        float baseR = stick.equals("L") ? leftBaseR : rightBaseR;
+        float max = baseR - stickKnobR * 0.35f;
         float mag = (float) Math.sqrt(dx * dx + dy * dy);
         if (mag > max && mag > 0f) { dx *= max / mag; dy *= max / mag; }
         if (stick.equals("L")) { knobLX = dx; knobLY = dy; }
@@ -346,9 +494,10 @@ public class TouchControlsView extends View {
     }
 
     void updateAxes() {
-        float radius = stickBaseR - stickKnobR * 0.35f;
-        float[] l = PadMapping.stickValues(knobLX, knobLY, radius);
-        float[] r = PadMapping.stickValues(knobRX, knobRY, radius);
+        float[] l = PadMapping.stickValues(knobLX, knobLY,
+            leftBaseR - stickKnobR * 0.35f);
+        float[] r = PadMapping.stickValues(knobRX, knobRY,
+            rightBaseR - stickKnobR * 0.35f);
         axisLX = l[0]; axisLY = l[1]; axisRX = r[0]; axisRY = r[1];
     }
 
@@ -361,6 +510,165 @@ public class TouchControlsView extends View {
         if (listener != null) {
             listener.onButtonsChanged(0, new HashSet<>());
             listener.onAxesChanged(0f, 0f, 0f, 0f);
+        }
+    }
+
+    // ---------- Layout editor (v0.12) ----------
+    /** Units the editor can drag in the current mode, hit-test order. */
+    String[] editUnits() {
+        if (!editSingle)
+            return new String[]{"SYS", "FACE", "LTRIG", "RTRIG",
+                "DPAD", "LSTICK", "RSTICK"};
+        return new String[]{"SELECT", "START", "TRIANGLE", "CIRCLE",
+            "CROSS", "SQUARE", "L2", "L1", "R1", "R2",
+            "DPAD", "LSTICK", "RSTICK"};
+    }
+    /** Bounding box of a unit (members union, stick base circle). */
+    RectF unitBounds(String unit) {
+        if (unit.equals("LSTICK"))
+            return new RectF(leftStickX - leftBaseR, leftStickY - leftBaseR,
+                leftStickX + leftBaseR, leftStickY + leftBaseR);
+        if (unit.equals("RSTICK"))
+            return new RectF(rightStickX - rightBaseR, rightStickY - rightBaseR,
+                rightStickX + rightBaseR, rightStickY + rightBaseR);
+        RectF r = rects.get(unit);
+        if (r != null) return new RectF(r);
+        RectF u = null;
+        for (Map.Entry<String, RectF> e : rects.entrySet()) {
+            if (!unit.equals(ControlLayout.groupOf(e.getKey()))) continue;
+            if (u == null) u = new RectF(e.getValue());
+            else u.union(e.getValue());
+        }
+        return u;
+    }
+    String unitAt(float x, float y) {
+        float minHit = dp(24); // expand small targets to ~48dp
+        for (String unit : editUnits()) {
+            RectF b = unitBounds(unit);
+            if (b == null) continue;
+            float ex = Math.max(0, minHit - b.width() / 2f);
+            float ey = Math.max(0, minHit - b.height() / 2f);
+            if (x >= b.left - ex && x <= b.right + ex
+                    && y >= b.top - ey && y <= b.bottom + ey)
+                return unit;
+        }
+        return null;
+    }
+    boolean onEditTouch(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        int index = ev.getActionIndex();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN: {
+                float x = ev.getX(index), y = ev.getY(index);
+                String unit = unitAt(x, y);
+                editPointerId = ev.getPointerId(index);
+                editDragUnit = unit;
+                if (unit != null) {
+                    editSelected = unit;
+                    float[] c = unitCentre(unit);
+                    editGrabDx = x - c[0];
+                    editGrabDy = y - c[1];
+                    ControlLayout.Unit u = layout.get(unit);
+                    editStartDx = u.dx; editStartDy = u.dy;
+                    if (editListener != null)
+                        editListener.onEditSelectionChanged(unit, u.scale);
+                }
+                break;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (editDragUnit == null) break;
+                for (int i = 0; i < ev.getPointerCount(); i++) {
+                    if (ev.getPointerId(i) != editPointerId) continue;
+                    float x = ev.getX(i) - editGrabDx;
+                    float y = ev.getY(i) - editGrabDy;
+                    // Offset is relative to the default anchor: the
+                    // current centre minus the stored offset is the
+                    // anchor (group composition included for singles
+                    // via effective()).
+                    float[] c = unitCentre(editDragUnit);
+                    int[] eff = editDragUnit.equals("LSTICK")
+                            || editDragUnit.equals("RSTICK")
+                        ? ControlLayout.effectiveStick(layout,
+                            editDragUnit.equals("LSTICK"))
+                        : ControlLayout.effective(layout, editDragUnit);
+                    float anchorX = c[0] - eff[0] / 1000f * getWidth();
+                    float anchorY = c[1] - eff[1] / 1000f * getHeight();
+                    ControlLayout.Unit u = layout.get(editDragUnit);
+                    // For a single button the group offset is part of
+                    // eff; store only this unit's share.
+                    int groupDx = eff[0] - u.dx, groupDy = eff[1] - u.dy;
+                    int ndx = Math.round((x - anchorX) / getWidth() * 1000f)
+                        - groupDx;
+                    int ndy = Math.round((y - anchorY) / getHeight() * 1000f)
+                        - groupDy;
+                    layout.set(editDragUnit, ndx, ndy, u.scale);
+                    layoutControls();
+                }
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
+                if (ev.getPointerId(index) == editPointerId) {
+                    if (editDragUnit != null) nudgeOutOfPauseZone(editDragUnit);
+                    editDragUnit = null;
+                    editPointerId = -1;
+                    layoutControls();
+                    if (editListener != null)
+                        editListener.onLayoutEdited(serializedLayout());
+                }
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL: {
+                if (editDragUnit != null) {
+                    ControlLayout.Unit u = layout.get(editDragUnit);
+                    layout.set(editDragUnit, editStartDx, editStartDy, u.scale);
+                }
+                editDragUnit = null;
+                editPointerId = -1;
+                layoutControls();
+                break;
+            }
+        }
+        invalidate();
+        return true;
+    }
+    /** The pause button sits top-centre in game; a unit dropped
+     *  under it could never be pressed, so push it below the zone. */
+    void nudgeOutOfPauseZone(String unit) {
+        RectF b = unitBounds(unit);
+        if (b == null) return;
+        float zoneHalfW = dp(34), zoneBottom = dp(62);
+        float cx = getWidth() / 2f;
+        if (b.bottom > 0 && b.top < zoneBottom
+                && b.right > cx - zoneHalfW && b.left < cx + zoneHalfW) {
+            ControlLayout.Unit u = layout.get(unit);
+            int push = Math.round((zoneBottom - b.top) / getHeight() * 1000f) + 4;
+            layout.set(unit, u.dx, u.dy + push, u.scale);
+        }
+    }
+    void drawEditGuides(Canvas c) {
+        Paint guide = new Paint(Paint.ANTI_ALIAS_FLAG);
+        guide.setStyle(Paint.Style.STROKE);
+        guide.setStrokeWidth(dp(2));
+        // Ghost of the in-game pause button zone.
+        guide.setColor(0x88FFFFFF);
+        float cx = getWidth() / 2f;
+        c.drawRect(cx - dp(28), dp(10), cx + dp(28), dp(54), guide);
+        text.setAlpha(220);
+        text.setTextSize(dp(10));
+        c.drawText("Pause", cx, dp(68), text);
+        for (String unit : editUnits()) {
+            RectF b = unitBounds(unit);
+            if (b == null) continue;
+            boolean sel = unit.equals(editSelected);
+            guide.setColor(sel ? ACCENT : 0x99FFFFFF);
+            guide.setStrokeWidth(sel ? dp(3) : dp(1));
+            RectF box = new RectF(b);
+            box.inset(-dp(4), -dp(4));
+            c.drawRoundRect(box, dp(8), dp(8), guide);
+            text.setAlpha(255);
+            text.setTextSize(dp(10));
+            c.drawText(unit, box.centerX(), box.top - dp(4), text);
         }
     }
 }

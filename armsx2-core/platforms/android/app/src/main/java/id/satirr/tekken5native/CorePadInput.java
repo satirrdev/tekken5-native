@@ -1,5 +1,6 @@
 package id.satirr.tekken5native;
 
+import android.util.Log;
 import android.view.KeyEvent;
 import java.util.HashSet;
 import java.util.Set;
@@ -25,6 +26,15 @@ import kr.co.iefriends.pcsx2.NativeApp;
  *
  * Only changed outputs are sent, so holding a button does not spam
  * the JNI bridge on every touch move event.
+ *
+ * v0.12: writes go through the core's merge layer
+ * (TouchControls.shellPadSet -> PadOutputs, owner "shell-touch")
+ * instead of raw JNI, so another source releasing a button (the
+ * boot-hold, a physical pad) can never release one this overlay
+ * is holding. Failures are logged, never swallowed silently: the
+ * v0.11 overlay "did not work" on the user's phone with no trace
+ * anywhere, because the shell also never forced Pad1 to
+ * DualShock2 (see ShellMode.applyNativeDefaults).
  */
 public final class CorePadInput implements TouchControlsView.Listener {
     private static final int PORT = 0; // Player 1
@@ -32,6 +42,10 @@ public final class CorePadInput implements TouchControlsView.Listener {
 
     private final Set<String> prevPressed = new HashSet<>();
     private final int[] prevAxes = new int[8]; // LX+,LX-,LY+,LY-,RX+,RX-,RY+,RY-
+    private boolean loggedFirstPress;
+    // Last-input status for Diagnostics (read via ShellMode log).
+    public static volatile String lastInput = "none yet";
+    public static volatile long inputEvents = 0;
 
     /** Overlay element name -> core pad code, or -1 when unknown. */
     static int coreCode(String name) {
@@ -73,11 +87,23 @@ public final class CorePadInput implements TouchControlsView.Listener {
     private void send(String name, boolean down) {
         int code = coreCode(name);
         if (code < 0) return;
+        inputEvents++;
+        lastInput = name + (down ? " down" : " up")
+            + " (code " + code + ", port " + PORT + ")";
         try {
-            NativeApp.setPadButtonForPort(PORT, code, down ? FULL : 0, down);
-        } catch (Throwable ignored) {
-            // Core not ready yet (still booting): the press is dropped,
-            // exactly like a press before the VM exists in the core UI.
+            com.armsx2.ui.touch.TouchControls.INSTANCE
+                .shellPadSet(code, down, down ? FULL : 0);
+            if (down && !loggedFirstPress) {
+                loggedFirstPress = true;
+                Log.i("Tekken5Native", "pad input: first press " + name
+                    + " code=" + code + " hasActiveVM="
+                    + NativeApp.hasActiveVM());
+            }
+        } catch (Throwable t) {
+            // Never silent again: a failed pad write must leave a
+            // trace in the core log / Diagnostics.
+            Log.w("Tekken5Native", "pad write failed: " + name
+                + " code=" + code + " down=" + down, t);
         }
     }
 
@@ -90,8 +116,12 @@ public final class CorePadInput implements TouchControlsView.Listener {
             if (next[i] == prevAxes[i]) continue;
             prevAxes[i] = next[i];
             try {
-                NativeApp.setPadButtonForPort(PORT, AXIS_CODES[i], next[i], next[i] > 0);
-            } catch (Throwable ignored) {}
+                com.armsx2.ui.touch.TouchControls.INSTANCE
+                    .shellPadSet(AXIS_CODES[i], next[i] > 0, next[i]);
+            } catch (Throwable t) {
+                Log.w("Tekken5Native", "pad axis write failed: code="
+                    + AXIS_CODES[i] + " value=" + next[i], t);
+            }
         }
     }
 
