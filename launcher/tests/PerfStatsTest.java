@@ -1,0 +1,140 @@
+package id.satirr.tekken5native;
+
+/** Host test for PerfStats (stage 6). Run with android.jar on the
+ *  classpath (Armsx2Core constants only; no Android API is called):
+ *    javac -cp android.jar -d /tmp/classes \
+ *      app/src/main/java/id/satirr/tekken5native/{Armsx2Core,PerfStats}.java \
+ *      tests/PerfStatsTest.java
+ *    java -cp /tmp/classes:android.jar id.satirr.tekken5native.PerfStatsTest
+ *  Native sample lines use the v0.5 phone-log values (frame 68,
+ *  presents 60, swaps 60, GS dropped 7) as illustrative input. */
+public class PerfStatsTest {
+    static int pass = 0, fail = 0;
+    static void check(boolean ok, String name) {
+        if (ok) pass++; else { fail++; System.out.println("FAIL: " + name); }
+    }
+
+    public static void main(String[] args) {
+        // Settings mapping: defaults are Off/Balanced (v0.5 behaviour).
+        check(PerfStats.frameSkipCode("Off") == Armsx2Core.FRAME_SKIP_OFF, "skip Off");
+        check(PerfStats.frameSkipCode(null) == Armsx2Core.FRAME_SKIP_OFF, "skip null=Off");
+        check(PerfStats.frameSkipCode("bogus") == Armsx2Core.FRAME_SKIP_OFF, "skip bogus=Off");
+        check(PerfStats.frameSkipCode("Auto") == Armsx2Core.FRAME_SKIP_AUTO, "skip Auto");
+        check(PerfStats.frameSkipCode("1") == Armsx2Core.FRAME_SKIP_1, "skip 1");
+        check(PerfStats.frameSkipCode("2") == Armsx2Core.FRAME_SKIP_2, "skip 2");
+        check("off".equals(PerfStats.frameSkipJson("Off")), "json off");
+        check("auto".equals(PerfStats.frameSkipJson("Auto")), "json auto");
+        check("1".equals(PerfStats.frameSkipJson("1")), "json 1");
+        check("2".equals(PerfStats.frameSkipJson("2")), "json 2");
+        check(PerfStats.performanceModeCode("Balanced") == Armsx2Core.PERF_BALANCED, "Balanced");
+        check(PerfStats.performanceModeCode(null) == Armsx2Core.PERF_BALANCED, "null=Balanced");
+        check(PerfStats.performanceModeCode("Fast") == Armsx2Core.PERF_FAST, "Fast");
+        check("balanced".equals(PerfStats.performanceModeJson("Balanced")), "json balanced");
+        check("fast".equals(PerfStats.performanceModeJson("Fast")), "json fast");
+
+        // Renderer forwarded to the ARMSX2 core; legacy GLES3 = OpenGL.
+        check(PerfStats.rendererCode("Auto") == Armsx2Core.RENDERER_AUTO, "renderer Auto");
+        check(PerfStats.rendererCode(null) == Armsx2Core.RENDERER_AUTO, "renderer null=Auto");
+        check(PerfStats.rendererCode("Vulkan") == Armsx2Core.RENDERER_VULKAN, "renderer Vulkan");
+        check(PerfStats.rendererCode("OpenGL") == Armsx2Core.RENDERER_OPENGL, "renderer OpenGL");
+        check(PerfStats.rendererCode("GLES3") == Armsx2Core.RENDERER_OPENGL, "renderer legacy GLES3=OpenGL");
+        check("vulkan".equals(PerfStats.rendererJson("Vulkan")), "renderer json vulkan");
+        check("opengl".equals(PerfStats.rendererJson("GLES3")), "renderer json legacy opengl");
+        check("auto".equals(PerfStats.rendererJson("bogus")), "renderer json bogus=auto");
+
+        // Core counter parsing (v0.5 phone-log shaped lines).
+        String corpus =
+            "GS observer (GLES3): frames 68, fallback frames 61, dropped 7\n"
+            + "Primitives: drawable 159, fallback 0\n"
+            + "presents: 60 swaps: 60 status redraws: 8 present mode: GLES3 presenter active\n"
+            + "presents skipped: 12\n";
+        PerfStats.CorePerf np = PerfStats.parseCore(corpus);
+        check(np.presents == 60 && np.swaps == 60 && np.statusRedraws == 8, "presents parsed");
+        check(np.gsFrames == 68 && np.gsDropped == 7, "gs parsed");
+        check(np.presentsSkipped == 12, "skipped parsed");
+        check(np.presentsLine != null && np.presentsLine.startsWith("presents: 60"), "presents verbatim");
+        check(np.gsLine != null && np.gsLine.contains("dropped 7"), "gs verbatim");
+
+        PerfStats.CorePerf none = PerfStats.parseCore("nothing here\n");
+        check(none.presents == -1 && none.gsDropped == -1
+            && none.presentsLine == null && none.gsLine == null, "missing stays -1/null");
+        check(PerfStats.parseCore(null).presents == -1, "null corpus safe");
+
+        // Wall-clock math: honest averages, no invented numbers.
+        check(PerfStats.averageGuestFps(68, 10_000) == 6.8, "avg fps 68/10s");
+        check(PerfStats.averageGuestFps(0, 10_000) == -1, "no frames = no fps");
+        check(PerfStats.averageGuestFps(68, 500) == -1, "under 1s = no fps");
+        check("6.8 fps".equals(PerfStats.formatFps(6.8)), "format fps");
+        check("not enough data yet".equals(PerfStats.formatFps(-1)), "format no fps");
+        check("12.3 s".equals(PerfStats.formatDuration(12_300)), "duration s");
+        check("2 min 05 s".equals(PerfStats.formatDuration(125_000)), "duration min");
+        check(PerfStats.sessionGuestFrames(0, 68) == 68, "session frames");
+        check(PerfStats.sessionGuestFrames(100, 168) == 68, "session frames offset");
+        check(PerfStats.sessionGuestFrames(500, 68) == 68, "counter reset");
+        check(PerfStats.sessionGuestFrames(0, -1) == -1, "no end frame");
+
+        // Stage 8 EE cycle scale: neutral 100% default, stored only.
+        check(PerfStats.eeCycleScalePercent("100%") == 100, "ee cycle 100");
+        check(PerfStats.eeCycleScalePercent(null) == 100, "ee cycle null=100");
+        check(PerfStats.eeCycleScalePercent("bogus") == 100, "ee cycle bogus=100");
+        check(PerfStats.eeCycleScalePercent("75%") == 75, "ee cycle 75");
+        check(PerfStats.eeCycleScalePercent("50%") == 50, "ee cycle 50");
+        check("75%".equals(PerfStats.eeCycleScaleLabel("75%")), "ee cycle label");
+
+        // Thermal labels (PowerManager THERMAL_STATUS_*).
+        check("none".equals(PerfStats.thermalLabel(0)), "thermal none");
+        check("light".equals(PerfStats.thermalLabel(1)), "thermal light");
+        check("severe".equals(PerfStats.thermalLabel(3)), "thermal severe");
+        check("shutdown".equals(PerfStats.thermalLabel(6)), "thermal shutdown");
+        check("not available".equals(PerfStats.thermalLabel(-1)), "thermal n/a");
+
+        // Two-session settings snapshot: identical sessions show no
+        // change; a changed setting is named with old -> new. This
+        // is the safeguard against silent between-session changes.
+        String session1 = PerfStats.settingsSnapshot("Auto", "Auto", "Auto",
+            "Balanced", "100%", "NTSC 60Hz");
+        String session2Same = PerfStats.settingsSnapshot(null, null, "Auto",
+            null, null, null);
+        check(session1.equals(session2Same),
+            "snapshot defaults equal explicit defaults");
+        check("".equals(PerfStats.settingsChanges(session1, session2Same)),
+            "no settings change between identical sessions");
+        String session2Changed = PerfStats.settingsSnapshot("Vulkan", "1x",
+            "Off", "Balanced", "100%", "NTSC 60Hz");
+        String changes = PerfStats.settingsChanges(session1, session2Changed);
+        check(changes.contains("internal Auto -> 1x"), "diff names internal");
+        check(changes.contains("frame_skip Auto -> Off"), "diff names frame skip");
+        check(changes.contains("renderer Auto -> Vulkan"),
+            "diff names renderer");
+        check("".equals(PerfStats.settingsChanges("", session1)),
+            "missing previous snapshot = no diff claim");
+        check("".equals(PerfStats.settingsChanges(session1, null)),
+            "missing current snapshot = no diff claim");
+
+        // fps-over-time samples: instant collapse vs thermal decay
+        // shapes, cap, and summary.
+        String samples = "";
+        samples = PerfStats.appendSample(samples, 5, 10.0, 0, 120);
+        samples = PerfStats.appendSample(samples, 10, 9.8, 1, 120);
+        samples = PerfStats.appendSample(samples, 15, 1.0, 1, 120);
+        String summary = PerfStats.summarizeSamples(samples);
+        check(summary.contains("3 samples"), "sample count");
+        check(summary.contains("first 10.0 fps"), "sample first fps");
+        check(summary.contains("last 1.0 fps"), "sample last fps");
+        check(summary.contains("thermal none to light"), "sample thermal range");
+        check("not recorded yet".equals(PerfStats.summarizeSamples("")),
+            "no samples summary");
+        check("not recorded yet".equals(PerfStats.summarizeSamples(null)),
+            "null samples summary");
+        String capped = "";
+        for (int i = 1; i <= 10; i++)
+            capped = PerfStats.appendSample(capped, i * 5, i, -1, 3);
+        check(capped.split(",").length == 3, "samples capped");
+        check(capped.startsWith("40:"), "samples keep newest");
+        check(PerfStats.summarizeSamples(capped)
+                .contains("thermal not available"), "thermal n/a in summary");
+
+        System.out.println("PerfStatsTest pass=" + pass + " fail=" + fail);
+        if (fail > 0) System.exit(1);
+    }
+}

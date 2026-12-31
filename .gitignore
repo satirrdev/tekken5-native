@@ -1,0 +1,26 @@
+# Local toolchains and legacy engine (not part of v0.8)
+toolchain-armsx2/
+runtime-arm64/
+Tekken5NativeRecomp/
+evidence/
+
+# Build outputs
+*.apk
+*.aab
+*.idsig
+tekken5-native-v0.8-source.tar.gz
+**/build/
+.gradle/
+.cxx/
+
+# Disc images / firmware dumps must never be committed
+*.iso
+*.chd
+*.cue
+*.bin
+!armsx2-core/platforms/android/app/src/main/assets/bios/OpenPS2BIOS-0.8.bin
+
+# Secrets
+*.keystore
+*.jks
+.env
