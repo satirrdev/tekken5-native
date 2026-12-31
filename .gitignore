@@ -9,7 +9,8 @@ evidence/
 *.aab
 *.idsig
 tekken5-native-v0.8-source.tar.gz
-**/build/
+armsx2-core/platforms/android/app/build/
+armsx2-core/platforms/android/build/
 .gradle/
 .cxx/
 

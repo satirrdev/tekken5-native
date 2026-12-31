@@ -42,6 +42,13 @@ jobs:
           grep -n "val enableFastBoot: Boolean = true" \
             armsx2-core/platforms/android/app/src/main/java/com/armsx2/config/Settings.kt
 
+      - name: Fetch shaderc third-party deps
+        working-directory: armsx2-core/platforms/android
+        run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
+
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android || true
+
       - name: Build APK (assemblePlayRelease)
         working-directory: armsx2-core/platforms/android
         run: |
