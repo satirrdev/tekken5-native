@@ -29,7 +29,7 @@ import java.util.*;
  * a direction + two face buttons, a trigger + a face button, or a stick +
  * buttons all work at once. Double-tapping a stick knob holds L3/R3 while
  * the second tap stays down. Shared by the Settings preview and the
- * RuntimeActivity overlay. Opacity/size follow ctl_opacity/ctl_size.
+ * in-game overlay over the core. Opacity/size follow ctl_opacity/ctl_size.
  * All labels are in English.
  */
 public class TouchControlsView extends View {

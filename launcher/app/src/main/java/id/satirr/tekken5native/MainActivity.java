@@ -23,29 +23,33 @@ import android.widget.*;
 import java.io.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import com.armsx2.R;
 
 /**
- * Tekken 5 Native shell v0.8 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.9 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
- * User decision 31 Dec 2026: the previous in-house engine is thrown
- * away and is not packaged in v0.8. This is a shell only, ready for
- * the ARMSX2 core (see Armsx2Core + ARMSX2-CORE-CONTRACT.md): home,
- * DualShock 2 touch overlay, Settings/Diagnostics, ISO import slot
- * and BIOS import slot. The APK contains no game or BIOS data: the
- * USA ISO (SLUS-21059, PAL SCES-53202 secondary) and the PS2 BIOS
- * file are imported by the user from their own copies. There is no
- * verification gate (no hash/serial/size check) in the import or
- * Play path; the serial is read only to detect the region, defaulting
- * to USA when it cannot be read. Until the ARMSX2 core build is
- * proven and packaged, Play shows that honestly. All user-visible
- * text in this app is in English; the app is fully offline with no
- * permissions.
+ * This launcher is the app's only entry point: home, DualShock 2
+ * touch overlay, Settings/Diagnostics, ISO import slot and BIOS
+ * import slot. Emulation is the ARMSX2 core (libemucore.so) running
+ * in the ":core" process behind this launcher; the core's own
+ * frontend/library/setup wizard never shows (shell mode, see
+ * ShellContract). v0.8 shipped the ARMSX2 frontend as the entry
+ * point by mistake; v0.9 fixes that.
+ *
+ * The APK contains no game data and no Sony BIOS: the USA ISO
+ * (SLUS-21059, PAL SCES-53202 secondary) is imported by the user
+ * from their own copy, with no verification gate. For the BIOS, an
+ * imported dump from the user's own console always wins; otherwise
+ * the built-in experimental OpenPS2BIOS 0.8 (MIT, no Sony firmware)
+ * is seeded into the core BIOS folder. Fast boot (skip BIOS startup
+ * animation) is on by default. All user-visible text is in English;
+ * the app is fully offline.
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46;
-    static final String VERSION = "0.8";
+    static final String VERSION = "0.9";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -73,9 +77,6 @@ public class MainActivity extends Activity {
 
     File gameDir() { File f = new File(getFilesDir(), "game"); f.mkdirs(); return f; }
     File isoFile() { return new File(gameDir(), "tekken5.iso"); }
-    File savesDir() { File f = new File(getFilesDir(), "saves"); f.mkdirs(); return f; }
-    File memcardFile() { return new File(savesDir(), "memcard.ps2"); }
-    File cacheDirNative() { File f = new File(getFilesDir(), "core-cache"); f.mkdirs(); return f; }
     File biosDir() { File f = new File(getFilesDir(), "bios"); f.mkdirs(); return f; }
     /** Imported BIOS file, or null. The shell never verifies it. */
     File biosFile() {
@@ -132,7 +133,7 @@ public class MainActivity extends Activity {
     void buildHome() {
         root = new FrameLayout(this);
         coverView = new ImageView(this);
-        coverView.setImageResource(R.drawable.cover);
+        coverView.setImageResource(R.drawable.tekken5_cover);
         coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         root.addView(coverView, new FrameLayout.LayoutParams(-1, -1));
         View scrim = new View(this);
@@ -339,8 +340,8 @@ public class MainActivity extends Activity {
         return iso.length() + "-" + iso.lastModified() + "-" + name;
     }
 
-    /** Is the ARMSX2 core installed in this APK? (libarmsx2core.so) */
-    boolean coreInstalled() { return Armsx2Core.LOADED; }
+    /** Is the ARMSX2 core packaged in this APK? (libemucore.so) */
+    boolean coreInstalled() { return Armsx2Core.coreInstalled(this); }
 
     void refreshStatus() {
         ensureSerialDetected();
@@ -355,7 +356,7 @@ public class MainActivity extends Activity {
             } else {
                 statusView.setText("\u25A0 Game ready \u00B7 " + name + " \u00B7 "
                     + isoRegion() + " (" + isoSerial()
-                    + ") \u00B7 ARMSX2 core not installed in this shell build (v" + VERSION + ")");
+                    + ") \u00B7 ARMSX2 core library missing from this APK (v" + VERSION + ")");
                 statusView.setTextColor(0xFFFFC46B);
                 playBtn.setAlpha(0.75f);
             }
@@ -369,7 +370,7 @@ public class MainActivity extends Activity {
             biosStatusView.setText(BiosGuide.homeStatusLine(
                 biosPresent(), biosName()));
             biosStatusView.setTextColor(biosPresent()
-                ? 0xFF7DFF8A : 0xFFFFC46B);
+                ? 0xFF7DFF8A : 0xFFCCCCCC);
         }
     }
 
@@ -380,7 +381,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle(biosPresent()
                 ? BiosGuide.STATUS_READY + " - " + biosName()
-                : BiosGuide.STATUS_MISSING)
+                : BiosGuide.STATUS_BUILTIN + " - OpenPS2BIOS")
             .setMessage(BiosGuide.GUIDE_TEXT)
             .setPositiveButton(biosPresent() ? "Replace BIOS" : "Import BIOS",
                 (d, w) -> { biosImportFromPlay = false; pickBios(); })
@@ -390,14 +391,172 @@ public class MainActivity extends Activity {
 
     static final int REQ_RUNTIME = 44;
 
-    /** Play goes straight to RuntimeActivity (core surface + control
-     *  overlay) with no verification step; only the no-ISO and
-     *  core-not-installed states are shown there. */
+    /**
+     * Play: prepare the BIOS for the core, then start the ARMSX2 core
+     * activity (com.armsx2.Main) in shell mode in its ":core" process
+     * with the ISO path and the effective Settings. No verification
+     * step: presence of the imported ISO is the only condition. Our
+     * DualShock 2 overlay is attached over the game by the core side
+     * (ShellMode); leaving the game returns here.
+     */
     void onPlay() {
         // Normally a no-op here (the home status already ran the lazy
         // serial migration); it never gates or fails Play either way.
         ensureSerialDetected();
-        startActivityForResult(new Intent(this, RuntimeActivity.class), REQ_RUNTIME);
+        if (!isoPresent()) {
+            new AlertDialog.Builder(this)
+                .setTitle("No game yet")
+                .setMessage("Import your Tekken 5 ISO first, then press Play. "
+                    + "The ISO is copied into this app; your original file "
+                    + "is not modified.")
+                .setPositiveButton("Import ISO", (d, w) -> pickIso())
+                .setNegativeButton("Close", null)
+                .show();
+            return;
+        }
+        if (!coreInstalled()) {
+            alert("Core missing",
+                "The ARMSX2 core library (libemucore.so) is missing from "
+                + "this APK, so the game cannot start. Reinstall the "
+                + "complete Tekken 5 Native v" + VERSION + " APK.");
+            return;
+        }
+        final File iso = isoFile();
+        new Thread(() -> {
+            try {
+                File bios = prepareCoreBios();
+                ui.post(() -> launchCore(iso, bios));
+            } catch (Exception e) {
+                ui.post(() -> alert("Could not prepare the BIOS",
+                    String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+
+    /**
+     * Put the BIOS the core will boot from into the core BIOS folder
+     * (externalFilesDir/bios, where the core expects it). An imported
+     * BIOS dump always wins and is copied there; otherwise the
+     * built-in OpenPS2BIOS 0.8 from assets is seeded there. Returns
+     * the prepared file; its path goes to the core as an intent extra
+     * and the core side records it in its own prefs (this process
+     * never writes the core's SharedPreferences, which would be
+     * unsafe across processes).
+     */
+    File prepareCoreBios() throws IOException {
+        File ext = getExternalFilesDir(null);
+        File dir = new File(ext != null ? ext : getFilesDir(), "bios");
+        if (!dir.exists() && !dir.mkdirs())
+            throw new IOException("Could not create the BIOS folder.");
+        File imported = biosFile();
+        if (imported != null) {
+            File dest = new File(dir, BiosGuide.safeStoredName(imported.getName()));
+            copyFile(imported, dest);
+            prefs.edit().putString("bios_source", "imported").apply();
+            return dest;
+        }
+        File dest = new File(dir, "OpenPS2BIOS-0.8.bin");
+        if (!dest.exists() || dest.length() == 0) {
+            try (InputStream in = getAssets().open("bios/OpenPS2BIOS-0.8.bin");
+                 OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+        }
+        prefs.edit().putString("bios_source", "openps2bios").apply();
+        return dest;
+    }
+
+    static void copyFile(File src, File dest) throws IOException {
+        if (src.getCanonicalPath().equals(dest.getCanonicalPath())) return;
+        File tmp = new File(dest.getParentFile(), dest.getName() + ".part");
+        try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+             OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        if (dest.exists()) dest.delete();
+        if (!tmp.renameTo(dest)) {
+            tmp.delete();
+            throw new IOException("Could not copy " + src.getName()
+                + " into the core BIOS folder.");
+        }
+    }
+
+    /** Effective Settings snapshot text (Diagnostics session record). */
+    String settingsSnapshot() {
+        return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Auto"))
+            + " \u00B7 Internal resolution "
+            + PerfStats.internalResolutionLabel(prefs.getString("internal_res", "Auto"))
+            + " \u00B7 Fast boot " + (prefs.getBoolean("fast_boot", true) ? "on" : "off")
+            + " \u00B7 EE cycle scale "
+            + PerfStats.eeCycleScaleLabel(prefs.getString("ee_cycle_scale", "100%"))
+            + " \u00B7 FPS counter " + (prefs.getBoolean("fps_counter", true) ? "on" : "off")
+            + " \u00B7 Mute " + (prefs.getBoolean("mute", false) ? "on" : "off")
+            + " \u00B7 BIOS " + prefs.getString("bios_source", "openps2bios");
+    }
+
+    void launchCore(File iso, File bios) {
+        // Session record for Diagnostics: counter, settings snapshot,
+        // thermal status, wall-clock start. Guest frame counts live
+        // in the core process and are not claimed here.
+        int session = prefs.getInt("perf_session_counter", 0) + 1;
+        prefs.edit()
+            .putInt("perf_session_counter", session)
+            .putInt("perf_session_number", session)
+            .putString("perf_prev_settings",
+                prefs.getString("perf_session_settings", ""))
+            .putString("perf_session_settings", settingsSnapshot())
+            .putLong("perf_session_start_elapsed_ms", SystemClock.elapsedRealtime())
+            .putLong("perf_session_start_wall_ms", System.currentTimeMillis())
+            .putLong("perf_session_end_elapsed_ms", 0)
+            .putInt("perf_session_thermal_start", ThermalStatus.current(this))
+            .apply();
+
+        Intent i = new Intent();
+        i.setClassName(getPackageName(), ShellContract.CORE_ACTIVITY);
+        i.putExtra(ShellContract.EXTRA_PATH, Uri.fromFile(iso).toString());
+        i.putExtra(ShellContract.EXTRA_SHELL, true);
+        i.putExtra(ShellContract.EXTRA_BIOS_PATH, bios.getAbsolutePath());
+        i.putExtra(ShellContract.EXTRA_RENDERER, coreRendererValue());
+        i.putExtra(ShellContract.EXTRA_FAST_BOOT, prefs.getBoolean("fast_boot", true));
+        i.putExtra(ShellContract.EXTRA_UPSCALE, coreUpscaleValue());
+        i.putExtra(ShellContract.EXTRA_EE_CYCLE_RATE, coreEeCycleRateValue());
+        i.putExtra(ShellContract.EXTRA_FPS_COUNTER, prefs.getBoolean("fps_counter", true));
+        i.putExtra(ShellContract.EXTRA_MUTED, prefs.getBoolean("mute", false));
+        startActivityForResult(i, REQ_RUNTIME);
+    }
+
+    /** Settings renderer -> core renderer value ("auto"/"vulkan"/"opengl"). */
+    String coreRendererValue() {
+        switch (PerfStats.rendererCode(prefs.getString("renderer", "Auto"))) {
+            case Armsx2Core.RENDERER_VULKAN: return "vulkan";
+            case Armsx2Core.RENDERER_OPENGL: return "opengl";
+            default: return "auto";
+        }
+    }
+
+    /** Settings internal resolution -> core upscale multiplier. */
+    float coreUpscaleValue() {
+        switch (PerfStats.internalResolutionCode(
+                prefs.getString("internal_res", "Auto"))) {
+            case Armsx2Core.INTERNAL_HALF: return 0.5f;
+            case Armsx2Core.INTERNAL_FULL: return 1.0f;
+            default:
+                return GpuProbe.probe().tier() == GpuTier.TIER_LOW ? 0.5f : 1.0f;
+        }
+    }
+
+    /** Settings EE cycle scale -> core EECycleRate step (-3=50%, -1=75%, 0=100%). */
+    int coreEeCycleRateValue() {
+        switch (PerfStats.eeCycleScalePercent(
+                prefs.getString("ee_cycle_scale", "100%"))) {
+            case Armsx2Core.EE_CYCLE_50: return -3;
+            case Armsx2Core.EE_CYCLE_75: return -1;
+            default: return 0;
+        }
     }
 
     // ---------- Import ISO / BIOS (SAF, no verification) ----------
@@ -491,14 +650,15 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_RUNTIME) {
+            // Back from the game (core process has exited): close the
+            // session record and refresh the home status.
+            prefs.edit()
+                .putLong("perf_session_end_elapsed_ms",
+                    SystemClock.elapsedRealtime())
+                .putInt("perf_session_thermal_end",
+                    ThermalStatus.current(this))
+                .apply();
             refreshStatus();
-            if (res == RuntimeActivity.RESULT_IMPORT_ISO) pickIso();
-            else if (res == RuntimeActivity.RESULT_IMPORT_BIOS) {
-                // Play without BIOS -> guide panel -> here: open the
-                // picker straight away (one tap from the guide).
-                biosImportFromPlay = true;
-                pickBios();
-            }
             return;
         }
         if (req == REQ_LOG) {
@@ -775,34 +935,24 @@ public class MainActivity extends Activity {
         GpuProbe.applyTierDefaults(prefs);
         GpuProbe.Result gpu = GpuProbe.probe();
         spinnerRow(gfx, "Renderer", "renderer",
-            new String[]{"Auto", "Vulkan", "OpenGL"}, "Auto", this::applyGraphicsSettings);
+            new String[]{"Auto", "Vulkan", "OpenGL"}, "Auto");
         spinnerRow(gfx, "Internal resolution", "internal_res",
             new String[]{"Auto", "0.5x", "1x"},
-            GpuTier.defaultInternalResolution(gpu.tier()),
-            this::applyGraphicsSettings);
-        spinnerRow(gfx, "Video mode", "video_mode",
-            new String[]{"NTSC 60Hz", "480p", "PAL 50Hz"}, "NTSC 60Hz");
-        switchRow(gfx, "V-Sync", "vsync", true);
-        switchRow(gfx, "FPS counter", "fps_counter", true);
-        spinnerRow(gfx, "Frame skip", "frame_skip",
-            new String[]{"Off", "Auto", "1", "2"},
-            GpuTier.defaultFrameSkip(gpu.tier()), this::applyPerformanceSettings);
-        spinnerRow(gfx, "Performance mode", "performance_mode",
-            new String[]{"Balanced", "Fast"}, "Balanced", this::applyPerformanceSettings);
+            GpuTier.defaultInternalResolution(gpu.tier()));
+        switchRow(gfx, "Fast boot (skip BIOS startup)", "fast_boot", true);
         spinnerRow(gfx, "EE cycle scale", "ee_cycle_scale",
-            new String[]{"100%", "75%", "50%"}, "100%",
-            this::applyEeCycleScaleSettings);
+            new String[]{"100%", "75%", "50%"}, "100%");
+        switchRow(gfx, "FPS counter", "fps_counter", true);
         switchRow(gfx, "Mute", "mute", false);
-        TextView perfNote = tv("Renderer, frame skip, performance mode and "
-            + "EE cycle scale are forwarded to the ARMSX2 core when Play is "
-            + "pressed (and live when the core supports it). Frame skip Auto "
-            + "skips presenting when the renderer falls behind; 1/2 present "
-            + "every 2nd/3rd guest frame. Performance mode Fast favours speed "
-            + "over smoothness and may tear. EE cycle scale 100% is neutral; "
-            + "75%/50% ask the core to run the EE slower, which can help weak "
-            + "phones but may break game timing. Settings are never changed "
-            + "automatically between sessions; Diagnostics records the "
-            + "effective settings of this and the previous Play session.",
+        TextView perfNote = tv("Every setting above is forwarded to the "
+            + "ARMSX2 core when Play is pressed and applied to its real "
+            + "config before the game boots. Fast boot skips the BIOS "
+            + "startup animation and boots straight into the game (a BIOS "
+            + "file is still used; see BIOS below). EE cycle scale 100% is "
+            + "neutral; 75%/50% underclock the emulated EE, which can help "
+            + "weak phones but may break game timing. Settings are never "
+            + "changed automatically between sessions; Diagnostics records "
+            + "the effective settings of this and the previous Play session.",
             13, 0xFFBBBBBB, false);
         perfNote.setPadding(0, dp(12), 0, dp(6));
         gfx.addView(perfNote);
@@ -813,9 +963,8 @@ public class MainActivity extends Activity {
             + "OpenGL otherwise); choose Vulkan or OpenGL manually if one "
             + "misbehaves on your driver. Internal resolution Auto starts at "
             + (gpu.tier() == GpuTier.TIER_LOW ? "0.5x on this low-tier GPU" : "1x")
-            + "; 0.5x cuts GPU cost on weak phones. NTSC 60Hz matches the USA "
-            + "disc; 480p is experimental. The app is fully offline and asks "
-            + "for no permissions.",
+            + "; 0.5x cuts GPU cost on weak phones. The app is fully "
+            + "offline and asks for no permissions.",
             13, 0xFFBBBBBB, false);
         note.setPadding(0, dp(12), 0, dp(6));
         gfx.addView(note);
@@ -853,7 +1002,7 @@ public class MainActivity extends Activity {
         TextView biosStatus = tv(BiosGuide.settingsStatusLine(
             biosPresent(), biosName(),
             biosPresent() ? human(biosFile().length()) : ""),
-            14, biosPresent() ? 0xFF7DFF8A : 0xFFFFC46B, true);
+            14, biosPresent() ? 0xFF7DFF8A : 0xFFCCCCCC, true);
         gfx.addView(biosStatus);
         TextView biosGuide = tv(BiosGuide.GUIDE_TEXT, 13, 0xFFBBBBBB, false);
         biosGuide.setPadding(0, dp(8), 0, 0);
@@ -973,71 +1122,51 @@ public class MainActivity extends Activity {
         LinearLayout aboutPanel = panel(body, "ABOUT");
         aboutPanel.addView(tv("Tekken 5 Native v" + VERSION + " \u00B7 Created by "
             + "Satirr Dev \u00B7 YouTube: Satirr Dev (@tirrdev).\n\n"
-            + "This app is a launcher shell: home screen, DualShock 2 touch "
-            + "controls, Settings and Diagnostics. Emulation is provided by "
-            + "the ARMSX2 core, which is based on PCSX2, the PlayStation 2 "
-            + "emulator. ARMSX2/PCSX2 are free software distributed under "
-            + "the GNU General Public License (GPL) version 3; when the core "
-            + "is packaged, its license texts and corresponding source offer "
-            + "ship with it. "
-            + (Armsx2Core.LOADED
-                ? "The ARMSX2 core library is installed in this build."
-                : "The ARMSX2 core is not installed in this shell build yet, "
-                    + "so the game cannot start from this build alone.")
-            + "\n\nNo game or BIOS data is bundled. Import the Tekken 5 ISO "
-            + "and the PS2 BIOS file from your own copies. "
-            + BiosGuide.WHY_NO_SKIP + " The same BIOS file used in "
-            + "AetherSX2 on this phone works here (Settings > BIOS). "
-            + "PlayStation, PS2 "
-            + "and Tekken are trademarks of their respective owners; this is "
-            + "an unofficial fan project and is not affiliated with Sony or "
-            + "Bandai Namco. The app works fully offline and asks for no "
-            + "permissions.",
+            + "This app is our launcher (home screen, DualShock 2 touch "
+            + "controls, Settings and Diagnostics) with the ARMSX2 "
+            + "emulation core behind it. ARMSX2 is based on PCSX2, the "
+            + "PlayStation 2 emulator. ARMSX2/PCSX2 are free software "
+            + "distributed under the GNU General Public License (GPL) "
+            + "version 3; the complete corresponding source is the public "
+            + "repository github.com/satirrdev/tekken5-native, and license "
+            + "texts ship inside the APK (assets/licenses). "
+            + (coreInstalled()
+                ? "The ARMSX2 core library (libemucore.so) is installed "
+                    + "in this build and runs in its own process behind "
+                    + "this launcher."
+                : "The ARMSX2 core library is missing from this APK.")
+            + "\n\nNo game data and no Sony BIOS are bundled. Import the "
+            + "Tekken 5 ISO from your own copy. For the BIOS, import a "
+            + "dump from your own console for the reliable option (it "
+            + "always takes priority), or use the built-in OpenPS2BIOS "
+            + "0.8, an experimental MIT-licensed replacement BIOS by "
+            + "Tamariba Devs with no Sony firmware. "
+            + BiosGuide.WHY_NO_SKIP + " "
+            + "PlayStation, PS2 and Tekken are trademarks of their "
+            + "respective owners; this is an unofficial fan project and "
+            + "is not affiliated with Sony or Bandai Namco. The app "
+            + "works fully offline and asks for no permissions.",
             13, 0xFFDDDDDD, false));
     }
 
-    /** Push the saved frame-skip / performance-mode settings to the
-     *  runtime (live when it supports nativeSetPerformance; the same
-     *  values also go in settingsJson at the next Play). */
-    /** Push renderer / internal-resolution settings to the runtime
-     *  (live via nativeSetGraphics; also in settingsJson at Play). */
-    void applyGraphicsSettings() {
-        Armsx2Core.setGraphics(
-            PerfStats.rendererCode(prefs.getString("renderer", "Auto")),
-            PerfStats.internalResolutionCode(
-                prefs.getString("internal_res", "Auto")));
-    }
-
-    void applyPerformanceSettings() {
-        Armsx2Core.setPerformance(
-            PerfStats.frameSkipCode(prefs.getString("frame_skip", "Off")),
-            PerfStats.performanceModeCode(prefs.getString("performance_mode", "Balanced")));
-    }
-
-    /** Forward the EE cycle-scale setting to the ARMSX2 core. */
-    void applyEeCycleScaleSettings() {
-        Armsx2Core.setEeCycleScale(PerfStats.eeCycleScalePercent(
-            prefs.getString("ee_cycle_scale", "100%")));
-    }
-
     /**
-     * Multi-line English diagnostics shown in Settings (read-only, v0.6).
-     * Labelled sections (BOOT, core, renderer, audio) copy their
-     * values verbatim from the native diagnostics text (plus the optional
-     * nativeBootDiagnostics() report when the runtime provides it). The
-     * Java UI never invents numbers: a field the runtime does not report
-     * yet says "not reported yet", and the full native report is always
-     * shown as-is at the end, so nothing is hidden or lost.
+     * Multi-line English diagnostics shown in Settings (read-only).
+     * Honest by construction: the launcher process does not load the
+     * core, so it reports what it can actually see - core library
+     * presence, ISO/BIOS state, the effective settings forwarded at
+     * Play, the wall-clock session record, thermal status, and the
+     * tail of the core's own log file (logs/emulog.txt in the core
+     * data folder) verbatim. No frame counts or fps are invented
+     * here; the in-game FPS counter is the core's native OSD.
      */
     String diagnosticsText() {
         ensureSerialDetected();
-        String nativeText = Armsx2Core.diagnostics();
-        String bootText = Armsx2Core.bootDiagnostics();
-        String corpus = (bootText == null ? "" : bootText + "\n") + nativeText;
         StringBuilder s = new StringBuilder();
-        s.append("SHELL / ARMSX2 CORE (v").append(VERSION).append(")\n");
-        s.append("Core status: ").append(Armsx2Core.statusText()).append('\n');
-        s.append("Frame count: ").append(Armsx2Core.frameCount()).append('\n');
+        s.append("TEKKEN 5 NATIVE v").append(VERSION)
+         .append(" - LAUNCHER + ARMSX2 CORE\n");
+        s.append("Core status: ").append(Armsx2Core.statusText(this)).append('\n');
+        s.append("Entry point: our launcher (id.satirr.tekken5native.MainActivity); ")
+         .append("core runs in the :core process, shell mode\n");
         GpuProbe.Result gpu = GpuProbe.probe();
         s.append("GPU (launcher probe): ")
             .append(gpu.detected() ? gpu.renderer : "not detected yet")
@@ -1045,10 +1174,6 @@ public class MainActivity extends Activity {
             .append(", tier ").append(GpuTier.tierName(gpu.tier()))
             .append(gpu.version.isEmpty() ? "" : ", " + gpu.version)
             .append(")\n");
-        s.append("Core library: ").append(Armsx2Core.LOADED
-            ? "libarmsx2core.so loaded (ARMSX2 core installed)"
-            : "libarmsx2core.so not installed in this shell build yet")
-            .append('\n');
         s.append("BIOS: ").append(BiosGuide.diagnosticsLine(
             biosPresent(), biosName(),
             biosPresent() ? human(biosFile().length()) : ""))
@@ -1064,138 +1189,65 @@ public class MainActivity extends Activity {
         } else {
             s.append("ISO: not imported yet\n");
         }
-        appendBootSection(s, corpus);
-        appendPerformanceSection(s, corpus);
-        appendDiagSection(s, "CORE (EE/JIT)", corpus,
-            "ee ", "jit", "recompiler", "cache");
-        appendDiagSection(s, "RENDERER", corpus,
-            "gpu:", "renderer", "vulkan", "opengl", "gs ");
-        appendDiagSection(s, "AUDIO", corpus,
-            "audio", "spu", "aaudio", "underrun");
-        if (bootText != null && !bootText.trim().isEmpty()) {
-            s.append("\nCORE BOOT DIAGNOSTICS (FULL REPORT)\n");
-            s.append(bootText);
-            if (!bootText.endsWith("\n")) s.append('\n');
-        }
-        s.append("\nCORE DIAGNOSTICS (FULL REPORT)\n");
-        s.append(nativeText);
-        if (!nativeText.endsWith("\n")) s.append('\n');
+        s.append("\nSETTINGS FORWARDED TO THE CORE AT PLAY\n");
+        s.append(settingsSnapshot()).append('\n');
+        appendSessionSection(s);
+        s.append("\nCORE LOG (logs/emulog.txt, tail, verbatim)\n");
+        s.append(coreLogTail());
         return s.toString();
     }
 
     /**
-     * BOOT section: one row per boot field. Each row shows the matching
-     * native diagnostics line verbatim, or "not reported yet" when the
-     * runtime has not reported that field. Frame count is the one value
-     * the launcher already knows for real (nativeFrameCount()).
-     */
-    void appendBootSection(StringBuilder s, String corpus) {
-        s.append("\nBOOT\n");
-        appendBootRow(s, "Boot state", corpus,
-            "boot state", "boot_state", "boot stage", "boot:");
-        appendBootRow(s, "Hottest PC", corpus,
-            "hottest pc", "hot pc", "hot_pc", "top pc", "hottest_pc");
-        appendBootRow(s, "Last syscall", corpus, "last syscall", "syscall");
-        appendBootRow(s, "Last RPC", corpus, "last rpc", "rpc");
-        appendBootRow(s, "Last CDVD", corpus, "last cdvd", "cdvd");
-        appendBootRow(s, "VBlank delivered", corpus,
-            "vblank delivered", "vblank count", "vblanks", "vblank");
-        appendBootRow(s, "GIF calls", corpus, "gif calls", "gif_calls", "gif");
-        appendBootRow(s, "Last syscall repeat", corpus, "last syscall repeat");
-        appendBootRow(s, "Native preemptions", corpus, "native preemptions");
-        appendBootRow(s, "Watchdog", corpus, "watchdog:");
-        s.append("Frame count: ").append(Armsx2Core.frameCount()).append('\n');
-    }
-
-    /**
-     * PERFORMANCE section (v0.6): guest counters copied verbatim from the
-     * native report, plus honest wall-clock math from the launcher's own
-     * Play-session record (RuntimeActivity stores when Play was pressed).
-     * Every line is labelled guest or wall-clock so the two are never
-     * confused, and the average guest frame rate is labelled as a session
-     * average including boot/loading - not a benchmark, no fps claim.
-     * Any native line mentioning performance (perf/fps/frame time/
-     * histogram/frame skip/...) is also copied verbatim below, so new
-     * native performance lines from the runtime show up here in full and
-     * are never truncated (the full native report follows at the end).
-     */
-    /**
-     * Play-session record (stage 8): persistent session counter,
-     * effective-settings snapshot of this vs the previous session,
-     * thermal status (PowerManager, no permission), and fps-over-
-     * time samples. This is the part of the log that separates a
-     * second-session lifecycle/settings collapse (fps low from the
-     * first sample, settings or native boot count changed) from
-     * thermal throttling (fps decaying while thermal status rises).
+     * Play-session record: persistent session counter, effective
+     * settings of this vs the previous session, thermal status
+     * (PowerManager, no permission), and wall-clock duration. Guest
+     * frame counts are inside the core process and are not reported
+     * to the launcher, so no fps average is claimed here.
      */
     void appendSessionSection(StringBuilder s) {
+        s.append("\nPLAY SESSION\n");
         int session = prefs.getInt("perf_session_number", 0);
-        int counter = prefs.getInt("perf_session_counter", 0);
-        s.append("Play session: ");
         if (session <= 0) {
-            s.append("no Play session recorded yet in v0.8 "
-                + "(counter starts at the next Play)\n");
-        } else {
-            s.append('#').append(session)
-             .append(" (persistent counter ").append(counter)
-             .append(", survives app restart)\n");
-            String snapshot = prefs.getString("perf_session_settings", "");
-            s.append("Session settings (effective at Play): ")
-             .append(snapshot.isEmpty() ? "not recorded" : snapshot)
-             .append('\n');
-            s.append("Thermal status: now ")
-             .append(ThermalStatus.describe(this))
-             .append(", at session start ")
-             .append(thermalText(prefs.getInt(
-                 "perf_session_thermal_start", -1)))
-             .append(", at session end ")
-             .append(thermalText(prefs.getInt(
-                 "perf_session_thermal_end", -1)))
-             .append(" (Android PowerManager, no permission)\n");
-            s.append("Session fps samples: ")
-             .append(PerfStats.summarizeSamples(
-                 prefs.getString("perf_session_samples", "")))
-             .append('\n');
+            s.append("No Play session recorded yet (counter starts at "
+                + "the next Play)\n");
+            return;
         }
-        int prev = prefs.getInt("perf_prev_session_number", 0);
-        if (prev > 0) {
-            long prevDuration = prefs.getLong("perf_prev_duration_ms", -1);
-            long prevFrames = prefs.getLong("perf_prev_guest_frames", -1);
-            double prevFps = PerfStats.averageGuestFps(prevFrames, prevDuration);
-            s.append("Previous session: #").append(prev)
-             .append(", duration ")
-             .append(prevDuration >= 0
-                 ? PerfStats.formatDuration(prevDuration) : "unknown")
-             .append(", guest frames ")
-             .append(prevFrames >= 0 ? String.valueOf(prevFrames) : "unknown")
-             .append(", average guest frame rate ")
-             .append(PerfStats.formatFps(prevFps))
-             .append(" (session average, includes boot/loading)\n");
-            String prevSnapshot = prefs.getString("perf_prev_settings", "");
-            s.append("Previous session settings: ")
-             .append(prevSnapshot.isEmpty() ? "not recorded" : prevSnapshot)
+        s.append("Session #").append(session)
+         .append(" (persistent counter, survives app restart)\n");
+        String snapshot = prefs.getString("perf_session_settings", "");
+        s.append("Session settings (effective at Play): ")
+         .append(snapshot.isEmpty() ? "not recorded" : snapshot)
+         .append('\n');
+        String prevSnapshot = prefs.getString("perf_prev_settings", "");
+        if (!prevSnapshot.isEmpty()) {
+            s.append("Previous session settings: ").append(prevSnapshot)
              .append('\n');
-            String changes = PerfStats.settingsChanges(prevSnapshot,
-                prefs.getString("perf_session_settings", ""));
+            String changes = PerfStats.settingsChanges(prevSnapshot, snapshot);
             s.append("Settings changed since previous session: ")
              .append(changes.isEmpty()
                  ? "none (snapshots identical or not recorded)"
                  : changes)
              .append('\n');
-            s.append("Previous thermal status: start ")
-             .append(thermalText(prefs.getInt(
-                 "perf_prev_thermal_start", -1)))
-             .append(", end ")
-             .append(thermalText(prefs.getInt(
-                 "perf_prev_thermal_end", -1)))
-             .append('\n');
-            s.append("Previous session fps samples: ")
-             .append(PerfStats.summarizeSamples(
-                 prefs.getString("perf_prev_samples", "")))
-             .append('\n');
-        } else {
-            s.append("Previous session: none recorded yet\n");
         }
+        long startElapsed = prefs.getLong("perf_session_start_elapsed_ms", 0);
+        long endElapsed = prefs.getLong("perf_session_end_elapsed_ms", 0);
+        if (startElapsed > 0) {
+            boolean running = endElapsed == 0;
+            long elapsedMs = (running
+                ? SystemClock.elapsedRealtime() : endElapsed) - startElapsed;
+            s.append("Session duration (wall-clock): ")
+             .append(elapsedMs >= 0
+                 ? PerfStats.formatDuration(elapsedMs) : "unknown")
+             .append(running ? " since Play was pressed (game still running)\n"
+                 : " in the last Play session\n");
+        }
+        s.append("Thermal status: now ")
+         .append(ThermalStatus.describe(this))
+         .append(", at session start ")
+         .append(thermalText(prefs.getInt("perf_session_thermal_start", -1)))
+         .append(", at session end ")
+         .append(thermalText(prefs.getInt("perf_session_thermal_end", -1)))
+         .append(" (Android PowerManager, no permission)\n");
         String seeded = prefs.getString("gpu_defaults_seeded", "");
         if (!seeded.isEmpty())
             s.append("Tier defaults seeded (absent keys only, stored "
@@ -1208,159 +1260,39 @@ public class MainActivity extends Activity {
             : PerfStats.thermalLabel(status) + " (" + status + ")";
     }
 
-    void appendPerformanceSection(StringBuilder s, String corpus) {
-        s.append("\nPERFORMANCE\n");
-        s.append("Settings: Renderer ")
-            .append(PerfStats.rendererLabel(prefs.getString("renderer", "Auto")))
-            .append(" \u00B7 Internal resolution ")
-            .append(PerfStats.internalResolutionLabel(
-                prefs.getString("internal_res", "Auto")))
-            .append(" \u00B7 Frame skip ")
-            .append(PerfStats.frameSkipLabel(prefs.getString("frame_skip", "Off")))
-            .append(" \u00B7 Performance mode ")
-            .append(PerfStats.performanceModeLabel(
-                prefs.getString("performance_mode", "Balanced")))
-            .append(" \u00B7 EE cycle scale ")
-            .append(PerfStats.eeCycleScaleLabel(
-                prefs.getString("ee_cycle_scale", "100%")))
-            .append(" (forwarded to the ARMSX2 core at Play; "
-                + "see GPU line above)\n");
-        appendSessionSection(s);
-
-        // Wall-clock Play session recorded by RuntimeActivity.
-        long startElapsed = prefs.getLong("perf_session_start_elapsed_ms", 0);
-        long endElapsed = prefs.getLong("perf_session_end_elapsed_ms", 0);
-        long startWall = prefs.getLong("perf_session_start_wall_ms", 0);
-        long endWall = prefs.getLong("perf_session_end_wall_ms", 0);
-        long startFrame = prefs.getLong("perf_session_start_frame", -1);
-        long endFrame = prefs.getLong("perf_session_end_frame", -1);
-        boolean running = startElapsed > 0 && endElapsed == 0;
-        long elapsedMs = -1;
-        if (startElapsed > 0) {
-            long end = running ? SystemClock.elapsedRealtime() : endElapsed;
-            elapsedMs = end - startElapsed;
-            // elapsedRealtime resets on reboot: fall back to wall time.
-            if (elapsedMs < 0 || elapsedMs > 7L * 24 * 3600 * 1000) {
-                long wallEnd = running ? System.currentTimeMillis() : endWall;
-                elapsedMs = (startWall > 0 && wallEnd > 0)
-                    ? wallEnd - startWall : -1;
+    /**
+     * Tail of the core's log (externalFilesDir/logs/emulog.txt),
+     * verbatim, capped so COPY LOG stays a sane size. The core
+     * truncates this file when a game boots, so it is the last
+     * session's log.
+     */
+    String coreLogTail() {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return "Core data folder unavailable.\n";
+            File log = new File(new File(ext, "logs"), "emulog.txt");
+            if (!log.isFile() || log.length() == 0)
+                return "No core log yet (the core writes logs/emulog.txt "
+                    + "when a game boots).\n";
+            long len = log.length();
+            int cap = 24 * 1024;
+            byte[] data;
+            try (RandomAccessFile raf = new RandomAccessFile(log, "r")) {
+                long from = Math.max(0, len - cap);
+                raf.seek(from);
+                data = new byte[(int) (len - from)];
+                raf.readFully(data);
             }
-        }
-        long guestFrames = -1;
-        if (startElapsed > 0) {
-            long curFrame = running ? Armsx2Core.frameCount() : endFrame;
-            guestFrames = PerfStats.sessionGuestFrames(startFrame, curFrame);
-        }
-        if (startElapsed <= 0) {
-            s.append("Play session (wall-clock): no Play session recorded yet\n");
-            s.append("Guest frames this session: not recorded yet\n");
-            s.append("Average guest frame rate: not enough data yet\n");
-        } else {
-            s.append("Play session (wall-clock): ")
-                .append(elapsedMs >= 0 ? PerfStats.formatDuration(elapsedMs)
-                    : "unknown")
-                .append(running ? " since Play was pressed (still running)\n"
-                    : " in the last Play session\n");
-            s.append("Guest frames this session: ")
-                .append(guestFrames >= 0 ? String.valueOf(guestFrames)
-                    : "not recorded")
-                .append(" (native guest frame counter)\n");
-            double fps = PerfStats.averageGuestFps(guestFrames, elapsedMs);
-            s.append("Average guest frame rate: ")
-                .append(PerfStats.formatFps(fps))
-                .append(" (guest frames / wall-clock time, includes "
-                    + "boot/loading; session average, not a benchmark)\n");
-        }
-
-        // Native present/GS counters, verbatim line first, parsed after.
-        PerfStats.CorePerf np = PerfStats.parseCore(corpus);
-        s.append("Presents (native): ")
-            .append(np.presentsLine != null ? np.presentsLine
-                : "not reported yet").append('\n');
-        if (np.presents >= 0)
-            s.append("  presents include status frames; guest frame count is "
-                + Armsx2Core.frameCount() + "\n");
-        if (np.presentsSkipped >= 0)
-            s.append("Presents skipped by frame skip (native): ")
-                .append(np.presentsSkipped).append('\n');
-        s.append("GS observer (native): ")
-            .append(np.gsLine != null ? np.gsLine : "not reported yet")
-            .append('\n');
-        if (np.gsDropped >= 0)
-            s.append("  dropped = finished guest frames discarded because the "
-                + "finished frames were discarded before the renderer "
-                + "took them; guest emulation itself is unaffected\n");
-
-        // Any other core performance lines, verbatim and untruncated,
-        // so one COPY LOG carries the decision data in this section
-        // (the full core report still follows at the end).
-        java.util.Set<String> shown = new java.util.HashSet<>();
-        if (np.presentsLine != null) shown.add(np.presentsLine);
-        if (np.gsLine != null) shown.add(np.gsLine);
-        StringBuilder extra = new StringBuilder();
-        for (String line : corpus.split("\n")) {
-            String t = line.trim();
-            if (t.isEmpty() || shown.contains(t)) continue;
-            String lower = t.toLowerCase(Locale.US);
-            if (lower.contains("perf") || lower.contains("fps")
-                    || lower.contains("frame time")
-                    || lower.contains("frame skip")
-                    || lower.contains("presents skipped")
-                    || lower.contains("queue")
-                    || lower.contains("draw calls")
-                    || lower.contains("cache")
-                    || lower.contains("session")
-                    || lower.contains("boot count")
-                    || lower.contains("settings active")
-                    || lower.contains("renderer")
-                    || lower.contains("internal resolution")
-                    || lower.contains("thermal")) {
-                extra.append(t).append('\n');
-                shown.add(t);
+            String text = new String(data, "UTF-8");
+            if (len > cap) {
+                int nl = text.indexOf('\n');
+                text = "[... earlier log lines omitted ...]\n"
+                    + (nl >= 0 ? text.substring(nl + 1) : text);
             }
+            return text.endsWith("\n") ? text : text + "\n";
+        } catch (Exception e) {
+            return "Could not read the core log: " + e.getMessage() + "\n";
         }
-        if (extra.length() > 0) {
-            s.append("Core performance lines (verbatim):\n");
-            s.append(extra);
-        }
-    }
-
-    void appendBootRow(StringBuilder s, String label, String corpus,
-                       String... keywords) {
-        String line = findDiagLine(corpus, keywords);
-        s.append(label).append(": ")
-            .append(line != null ? line : "not reported yet").append('\n');
-    }
-
-    /** First native line containing any keyword (trimmed), or null. */
-    String findDiagLine(String text, String... keywords) {
-        if (text == null) return null;
-        for (String line : text.split("\n")) {
-            String lower = line.toLowerCase(Locale.US);
-            for (String keyword : keywords)
-                if (lower.contains(keyword)) return line.trim();
-        }
-        return null;
-    }
-
-    /** Copy the native lines matching a section's keywords, verbatim. */
-    void appendDiagSection(StringBuilder s, String title, String nativeText,
-                           String... keywords) {
-        s.append('\n').append(title).append('\n');
-        boolean found = false;
-        if (nativeText != null) {
-            for (String line : nativeText.split("\n")) {
-                String lower = line.toLowerCase(Locale.US);
-                for (String keyword : keywords) {
-                    if (lower.contains(keyword)) {
-                        s.append(line.trim()).append('\n');
-                        found = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!found) s.append("Not reported by the core in this build.\n");
     }
 
     // ---------- Diagnostics log export (COPY LOG / SAVE LOG) ----------
@@ -1425,55 +1357,40 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Saves / memory card ----------
-    void showSaves() {
-        LinearLayout body = openOverlay("Saves");
-        File mc = memcardFile();
-        LinearLayout p = panel(body, "MEMORY CARD");
-        if (mc.exists()) {
-            String when = new SimpleDateFormat("d MMM yyyy HH:mm", Locale.US)
-                .format(new Date(mc.lastModified()));
-            p.addView(tv("Memory card installed: memcard.ps2 \u00B7 " + human(mc.length())
-                + " \u00B7 modified " + when + ".", 15, Color.WHITE, false));
-        } else {
-            p.addView(tv("No memory card yet. Create an empty 8 MB file in app storage; "
-                + "the core will format/fill it the first time the game runs.", 15, 0xFFCCCCCC, false));
-            Button create = btn("Create empty memory card (8 MB)", ACCENT, Color.WHITE);
-            create.setOnClickListener(v -> createMemcard());
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(380), dp(54));
-            clp.setMargins(0, dp(14), 0, 0);
-            p.addView(create, clp);
-        }
-        TextView note = tv("The memory card/saves are never deleted when the ISO is deleted.",
-            13, 0xFFBBBBBB, false);
-        note.setPadding(0, dp(12), 0, 0);
-        p.addView(note);
-        File[] files = savesDir().listFiles();
-        if (files != null && files.length > 0) {
-            Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            TextView head = tv("Files in the saves folder:", 15, Color.WHITE, true);
-            head.setPadding(0, dp(20), 0, dp(6));
-            body.addView(head);
-            for (File f : files) {
-                TextView t = tv(f.getName() + "   \u00B7   " + human(f.length()), 15, Color.WHITE, false);
-                t.setPadding(0, dp(8), 0, dp(8));
-                body.addView(t);
-            }
-        }
+    /** The core's memory-card folder (externalFilesDir/memcards). */
+    File coreMemcardsDir() {
+        File ext = getExternalFilesDir(null);
+        return new File(ext != null ? ext : getFilesDir(), "memcards");
     }
 
-    void createMemcard() {
-        new Thread(() -> {
-            try {
-                File mc = memcardFile();
-                try (OutputStream out = new BufferedOutputStream(new FileOutputStream(mc))) {
-                    byte[] zeros = new byte[1 << 16];
-                    for (int i = 0; i < (8 * 1024 * 1024) / zeros.length; i++) out.write(zeros);
-                }
-                ui.post(this::showSaves);
-            } catch (Exception e) {
-                ui.post(() -> alert("Could not create memory card", String.valueOf(e.getMessage())));
+    void showSaves() {
+        LinearLayout body = openOverlay("Saves");
+        LinearLayout p = panel(body, "MEMORY CARDS");
+        File dir = coreMemcardsDir();
+        File[] files = dir.listFiles();
+        java.util.List<File> cards = new java.util.ArrayList<>();
+        if (files != null)
+            for (File f : files) if (f.isFile()) cards.add(f);
+        if (cards.isEmpty()) {
+            p.addView(tv("No memory card yet. The core creates and formats "
+                + "its memory card automatically the first time the game "
+                + "runs; it will appear here after that.", 15, 0xFFCCCCCC, false));
+        } else {
+            cards.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (File f : cards) {
+                String when = new SimpleDateFormat("d MMM yyyy HH:mm", Locale.US)
+                    .format(new Date(f.lastModified()));
+                TextView t = tv(f.getName() + "   \u00B7   " + human(f.length())
+                    + "   \u00B7   modified " + when, 15, Color.WHITE, false);
+                t.setPadding(0, dp(8), 0, dp(8));
+                p.addView(t);
             }
-        }).start();
+        }
+        TextView note = tv("Memory cards are managed by the ARMSX2 core in "
+            + "its memcards folder and are never deleted when the ISO is "
+            + "deleted.", 13, 0xFFBBBBBB, false);
+        note.setPadding(0, dp(12), 0, 0);
+        p.addView(note);
     }
 
     // ---------- Cheats (replaces the PES6 Patches menu) ----------
@@ -1484,9 +1401,10 @@ public class MainActivity extends Activity {
         switchRow(p, "Infinite health (Player 1)", "cheat_inf_health", false);
         switchRow(p, "Infinite time", "cheat_inf_time", false);
         switchRow(p, "Unlock all stages", "cheat_unlock_stages", false);
-        TextView note = tv("Cheat choices are saved and will be applied by the core "
-            + "while the game is running. They have no effect until the core applies them "
-            + "(v" + VERSION + ").", 13, 0xFFBBBBBB, false);
+        TextView note = tv("Cheat choices are saved here, but they are "
+            + "not applied to the game yet in v" + VERSION + " (no cheat "
+            + "codes are wired into the core). They have no effect for now.",
+            13, 0xFFBBBBBB, false);
         note.setPadding(0, dp(12), 0, 0);
         p.addView(note);
     }
@@ -1506,7 +1424,7 @@ public class MainActivity extends Activity {
         if (coverView == null) return;
         Bitmap bgBmp = loadArtwork(true);
         if (bgBmp != null) coverView.setImageBitmap(bgBmp);
-        else coverView.setImageResource(R.drawable.cover);
+        else coverView.setImageResource(R.drawable.tekken5_cover);
         Bitmap logoBmp = loadArtwork(false);
         if (logoBmp != null) {
             logoImage.setImageBitmap(logoBmp);

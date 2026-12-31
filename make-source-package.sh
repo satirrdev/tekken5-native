@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # make-source-package.sh — build the GPL-3.0 Corresponding Source package
-# for Tekken 5 Native Launcher v0.8.
+# for Tekken 5 Native Launcher v0.9.
 #
 # Snapshots the live workspace trees at run time:
 #   armsx2-core/  ARMSX2 3.1 (pinned commit) with our modifications
@@ -20,7 +20,7 @@
 #   ./make-source-package.sh [--dry-run] [--list] [--output PATH]
 #     --dry-run      stage and report what would be archived; write no archive
 #     --list         also print the full file list (archive paths)
-#     --output PATH  archive path (default: <workspace>/tekken5-native-v0.8-source.tar.gz)
+#     --output PATH  archive path (default: <workspace>/tekken5-native-v0.9-source.tar.gz)
 #
 # Idempotent: safe to re-run; the archive is written to a temp file in the
 # destination directory and atomically moved into place. Prints archive
@@ -36,7 +36,7 @@ set -euo pipefail
 UPSTREAM_REPO="https://github.com/ARMSX2/ARMSX2"
 UPSTREAM_TAG="3.1"
 UPSTREAM_PIN="68122704675408cfb032120f91aada0998003a91"
-PKG_NAME="tekken5-native-v0.8-source"
+PKG_NAME="tekken5-native-v0.9-source"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY_RUN=0
@@ -178,7 +178,7 @@ if git -C "$SCRIPT_DIR/armsx2-core" rev-parse --git-dir >/dev/null 2>&1; then
 fi
 
 {
-  echo "Tekken 5 Native Launcher v0.8 — modifications vs. upstream"
+  echo "Tekken 5 Native Launcher v0.9 — modifications vs. upstream"
   echo "==========================================================="
   echo "Snapshot date (UTC):   $SNAPSHOT_DATE"
   echo "Upstream:              $UPSTREAM_REPO"

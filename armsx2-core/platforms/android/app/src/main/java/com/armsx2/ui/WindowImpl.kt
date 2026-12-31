@@ -122,7 +122,7 @@ object WindowImpl {
                 androidx.compose.runtime.LaunchedEffect(gameOnScreen, runningGame, savedSettings, overlayVisible.value, inGameScreen.value, showLibrary.value) {
                     if (gameOnScreen) com.armsx2.OverlayRepo.refresh()
                 }
-                if (gameOnScreen && !showLibrary.value) {
+                if (!com.armsx2.shell.ShellMode.active && gameOnScreen && !showLibrary.value) {
                     com.armsx2.OverlayRepo.activeBitmap()?.let { art ->
                         androidx.compose.foundation.Image(
                             bitmap = art.asImageBitmap(),
@@ -139,14 +139,19 @@ object WindowImpl {
                 // buttons out from under the player's thumbs — which is why the setting
                 // says it doesn't touch them. The game surface needs no such guard: it is
                 // fillMaxSize, so density can't move it.
-                CompositionLocalProvider(
-                    LocalDensity provides baseDensity,
-                    LocalLayoutDirection provides LayoutDirection.Ltr,
-                ) {
-                    com.armsx2.ui.touch.TouchControlsOverlay()
+                // Tekken 5 Native shell mode: our DualShock 2 overlay
+                // (attached as a View over the game) replaces the
+                // built-in touch controls.
+                if (!com.armsx2.shell.ShellMode.active) {
+                    CompositionLocalProvider(
+                        LocalDensity provides baseDensity,
+                        LocalLayoutDirection provides LayoutDirection.Ltr,
+                    ) {
+                        com.armsx2.ui.touch.TouchControlsOverlay()
+                    }
                 }
 
-            if (showLibrary.value && MainActivityRuntime.eState.value == EmuState.RUNNING && !overlayVisible.value) {
+            if (!com.armsx2.shell.ShellMode.active && showLibrary.value && MainActivityRuntime.eState.value == EmuState.RUNNING && !overlayVisible.value) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.56f))) {
                     com.armsx2.navigation.AppNavigation()
                     Box(
@@ -164,7 +169,7 @@ object WindowImpl {
                 }
             }
 
-            if (overlayVisible.value) {
+            if (!com.armsx2.shell.ShellMode.active && overlayVisible.value) {
                 // PS2 Mode has its own in-game menu, in the console's style.
                 if (com.armsx2.ui.ps2.Ps2Mode.active.value) com.armsx2.ui.ps2.Ps2InGameMenu()
                 else com.armsx2.ui.emulation.EmulationMenuScreen()
@@ -172,7 +177,7 @@ object WindowImpl {
 
             // Full manager screen over the paused game; dismiss (back or the screen's
             // own back arrow) resumes it. Same overlay pattern as All Settings.
-            inGameScreen.value?.let { screen ->
+            (if (com.armsx2.shell.ShellMode.active) null else inGameScreen.value)?.let { screen ->
                 androidx.activity.compose.BackHandler(enabled = true) { dismissInGameScreen() }
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     val dismiss = { dismissInGameScreen() }
@@ -228,7 +233,7 @@ object WindowImpl {
                 // tab and from the pause menu, so it has to draw over both; hosting it here
                 // rather than inside ShaderChainSection is also what lets it be full-screen
                 // instead of a block inside a scrolling pane.
-                com.armsx2.ui.common.ShaderParamsEditorHost()
+                if (!com.armsx2.shell.ShellMode.active) com.armsx2.ui.common.ShaderParamsEditorHost()
 
                 // The modal host and the on-screen keyboard host used to sit here. Both moved UP
                 // to setContent — see the comment there. Short version: this Box is one arm of
@@ -237,11 +242,11 @@ object WindowImpl {
 
                 // Leaving PS2 Mode: the PS2 powering down and ARMSX2's intro, over every screen,
                 // since PS2 Mode itself goes away behind it.
-                com.armsx2.ui.ps2.Ps2ShutdownOverlay()
+                if (!com.armsx2.shell.ShellMode.active) com.armsx2.ui.ps2.Ps2ShutdownOverlay()
 
                 // Transient top-left "Welcome Back!" banner (and any future brief note) — hosted
                 // here for the same reason as the keyboard: reachable above every surface.
-                com.armsx2.ui.WelcomeBannerOverlay(this)
+                if (!com.armsx2.shell.ShellMode.active) com.armsx2.ui.WelcomeBannerOverlay(this)
 
                 // Authors the app-wide confirmation prompt (GlobalConfirm.ask). It is composed
                 // here, but drawn by PadModalHost above — this call renders nothing itself.
@@ -249,12 +254,12 @@ object WindowImpl {
 
                 // The driver offer after an app update. Held back while a game runs, so a game
                 // started from a frontend mid-lookup is not covered by it; it shows on return.
-                if (MainActivityRuntime.eState.value == EmuState.STOPPED) {
+                if (!com.armsx2.shell.ShellMode.active && MainActivityRuntime.eState.value == EmuState.STOPPED) {
                     com.armsx2.ui.common.DriverUpdateOverlay()
                 }
 
                 // The "Report a problem" flow and My reports. Authored here, drawn by PadModalHost.
-                com.armsx2.ui.bugreport.BugReportFlowHost()
+                if (!com.armsx2.shell.ShellMode.active) com.armsx2.ui.bugreport.BugReportFlowHost()
             }
         }
     }

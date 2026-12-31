@@ -104,65 +104,41 @@
 
         <meta-data android:name="android.max_aspect" android:value="2.4" />
 
+        <!-- Tekken 5 Native v0.9: our launcher is the only entry point.
+             The ARMSX2 frontend (boot splash, library, setup wizard)
+             never shows; the core activity below runs in the ":core"
+             process purely as the emulation engine, started by our
+             launcher in shell mode. -->
         <activity
-            android:name=".BootSplashActivity"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
-            android:hardwareAccelerated="true"
+            android:name="id.satirr.tekken5native.MainActivity"
             android:exported="true"
-            android:resizeableActivity="true"
-            android:theme="@style/Theme.ARMSX2.Boot">
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.GAME" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-            </intent-filter>
-            <!-- Launchers send content:// URIs, which Android resolves to a MIME type.
-                 A filter without mimeType rejects typed intents, so match them here.
-                 Contributed by katsanva (PR #1069). -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="application/x-iso9660-image" />
-                <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/gzip" />
-            </intent-filter>
         </activity>
+
+        <activity
+            android:name=".BootSplashActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:hardwareAccelerated="true"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.ARMSX2.Boot" />
 
         <activity
             android:name=".Main"
             android:launchMode="singleTop"
+            android:process=":core"
+            android:screenOrientation="sensorLandscape"
             android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|colorMode|touchscreen|navigation"
             android:hardwareAccelerated="true"
-            android:exported="true"
-            android:resizeableActivity="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="application/x-iso9660-image" />
-                <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/gzip" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:resizeableActivity="true" />
 
         <!-- TV mode: the handheld's screen while ARMSX2 is on a TV; passes the pads on. -->
         <activity
@@ -177,35 +153,10 @@
         <!-- Remote play viewer: a friend's game streamed here, played as player 2. -->
         
 
-        <activity-alias
-            android:name=".MainActivity"
-            android:exported="true"
-            android:targetActivity=".Main">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="application/x-iso9660-image" />
-                <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/gzip" />
-            </intent-filter>
-        </activity-alias>
-
-        
-
         <provider
             android:name=".data.library.RecentGamesContentProvider"
             android:authorities="${applicationId}.romlibrary"
-            android:exported="true" />
+            android:exported="false" />
 
         <!--
             Consent prompt a companion app launches to ask for read access to the recently-played
@@ -218,12 +169,7 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="${applicationId}.action.REQUEST_RECENT_GAMES_ACCESS" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+            android:exported="false" />
 
         <!--
             Discord Social SDK's OAuth landing activity. Its voice permissions are handled at the

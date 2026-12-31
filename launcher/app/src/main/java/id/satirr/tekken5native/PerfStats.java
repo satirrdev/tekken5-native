@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  *   The native lines are always shown verbatim next to the parsed values,
  *   so a parse mistake can never hide the real report.
  * - Wall-clock numbers come from the launcher: how long ago Play was
- *   pressed (recorded by RuntimeActivity in prefs). The average guest
+ *   pressed (recorded by the launcher in prefs). The average guest
  *   frame rate is guest frames divided by wall-clock seconds. It includes
  *   boot/loading time, so it is a session average, not a benchmark, and
  *   the UI says so.
@@ -49,7 +49,7 @@ public final class PerfStats {
         }
     }
 
-    /** settingsJson value for the frame-skip setting. */
+    /** Shell value for the frame-skip setting. */
     public static String frameSkipJson(String pref) {
         switch (frameSkipCode(pref)) {
             case Armsx2Core.FRAME_SKIP_AUTO: return "auto";
@@ -69,7 +69,7 @@ public final class PerfStats {
             ? "Fast" : "Balanced";
     }
 
-    /** settingsJson value for the performance-mode setting. */
+    /** Shell value for the performance-mode setting. */
     public static String performanceModeJson(String pref) {
         return performanceModeCode(pref) == Armsx2Core.PERF_FAST
             ? "fast" : "balanced";
@@ -93,7 +93,7 @@ public final class PerfStats {
         }
     }
 
-    /** settingsJson value for the renderer setting. */
+    /** Shell value for the renderer setting. */
     public static String rendererJson(String pref) {
         switch (rendererCode(pref)) {
             case Armsx2Core.RENDERER_VULKAN: return "vulkan";
@@ -120,7 +120,7 @@ public final class PerfStats {
         }
     }
 
-    /** settingsJson value for the internal-resolution setting. */
+    /** Shell value for the internal-resolution setting. */
     public static String internalResolutionJson(String pref) {
         switch (internalResolutionCode(pref)) {
             case Armsx2Core.INTERNAL_HALF: return "0.5x";
@@ -140,7 +140,7 @@ public final class PerfStats {
 
     // EE cycle scale pref "ee_cycle_scale" (stage 8): 100% (default,
     // neutral) / 75% / 50%, forwarded to the ARMSX2 core in
-    // settingsJson + nativeSetEeCycleScale. The shell does not apply
+    // the core EECycleRate step at Play. The shell does not apply
     // it itself; the core decides how it maps to EE cycle rate.
     public static int eeCycleScalePercent(String pref) {
         if ("75%".equals(pref)) return 75;
@@ -222,7 +222,7 @@ public final class PerfStats {
     }
 
     // ----- fps-over-time samples (stage 8) -----
-    // RuntimeActivity records one sample about every 5 s of Play:
+    // The shell recorded one sample about every 5 s of Play:
     // "tSec:fps:thermal" joined by commas (fps over the window since
     // the previous sample, thermal = PowerManager status or -1).
     // The shape separates an instant collapse at session start

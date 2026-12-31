@@ -3147,6 +3147,12 @@ open class MainActivityRuntime : ComponentActivity() {
             // button first — so this fires only for the actual system back. Toggle in Hotkeys
             // (input.backOpensMenu, default on). When off / on the library / with the overlay already
             // up, it stays a pure stay-alive no-op so the system never falls through to finish().
+            // Tekken 5 Native shell mode: Back opens our pause dialog
+            // (Resume / Exit to launcher), never the ARMSX2 overlay.
+            if (com.armsx2.shell.ShellMode.active) {
+                com.armsx2.shell.ShellMode.showPauseDialog(this@MainActivityRuntime)
+                return@addCallback
+            }
             val inGame = eState.value == EmuState.RUNNING || eState.value == EmuState.PAUSED
             if (inGame &&
                 !WindowImpl.overlayVisible.value &&
@@ -3157,6 +3163,9 @@ open class MainActivityRuntime : ComponentActivity() {
             }
         }
         prefs = applicationContext.getSharedPreferences("ARMSX2", MODE_PRIVATE)
+        // Tekken 5 Native shell mode: apply the launcher's BIOS path +
+        // Settings before any setup/BIOS/config state is read below.
+        com.armsx2.shell.ShellMode.applyIntent(intent)
         ControllerMappings.installRuntimeCacheInvalidation()
         com.armsx2.i18n.I18n.init(applicationContext)
         applyEmulationOrientation()
@@ -3284,7 +3293,7 @@ open class MainActivityRuntime : ComponentActivity() {
         // re-runs (and re-requests the permission); finishSetup re-arms it.
         // Only when there is a ROMs folder to lose: a launcher-prepared install has none (see
         // adoptPreparedSetup), and romsAccessible counts an empty list as lost.
-        if (setupComplete.value && romsDirs.value.isNotEmpty() && !romsAccessible(this, romsDirs.value)) {
+        if (!com.armsx2.shell.ShellMode.active && setupComplete.value && romsDirs.value.isNotEmpty() && !romsAccessible(this, romsDirs.value)) {
             setupComplete.value = false
             setupRecoveryNeeded.value = true
         }
@@ -3405,10 +3414,10 @@ open class MainActivityRuntime : ComponentActivity() {
             // Auto-update-on-launch (github sideload flavor only, opt-in via the App-tab toggle,
             // default off). Renders nothing unless a newer GitHub release is found on boot, then
             // pops the update prompt. Play flavor's AutoUpdateGate is a no-op stub.
-            if (com.armsx2.BuildConfig.IN_APP_UPDATER) {
+            if (!com.armsx2.shell.ShellMode.active && com.armsx2.BuildConfig.IN_APP_UPDATER) {
                 com.armsx2.update.AutoUpdateGate()
             }
-            com.armsx2.arcade.ArcadeNotice()
+            if (!com.armsx2.shell.ShellMode.active) com.armsx2.arcade.ArcadeNotice()
             // First-time setup deferral: when the wizard finishes and
             // setupComplete flips to true, kick off the heavy emucore
             // init now that `MainActivityRuntime.systemDir` reflects the user's pick.
@@ -3444,6 +3453,36 @@ open class MainActivityRuntime : ComponentActivity() {
                 launchPendingExternalGameIfReady()
             }
 
+            // Tekken 5 Native shell mode lifecycle: when the game stops
+            // after having run, leave back to our launcher instead of
+            // showing the ARMSX2 library. A boot that never starts
+            // offers a way back instead of an endless starting screen.
+            if (com.armsx2.shell.ShellMode.active) {
+                val shellWasActive = androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(false)
+                }
+                androidx.compose.runtime.LaunchedEffect(eState.value) {
+                    when (eState.value) {
+                        EmuState.RUNNING, EmuState.PAUSED -> shellWasActive.value = true
+                        EmuState.STOPPED -> if (shellWasActive.value) {
+                            // Give a restart-after-stop a moment to come
+                            // back up before treating this as game over.
+                            kotlinx.coroutines.delay(1500)
+                            if (eState.value == EmuState.STOPPED && !isVmStopInProgress()) {
+                                exitApp()
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(120_000)
+                    if (eState.value == EmuState.STOPPED && !shellWasActive.value) {
+                        com.armsx2.shell.ShellMode.showBootStuckDialog(this@MainActivityRuntime)
+                    }
+                }
+            }
+
             // The driver offer after an app update, looked for once the library is up: not during
             // setup (its own driver page asks), and not on a launch straight into a game.
             androidx.compose.runtime.LaunchedEffect(
@@ -3453,7 +3492,7 @@ open class MainActivityRuntime : ComponentActivity() {
                 eState.value,
                 pendingExternalLaunch.value,
             ) {
-                if (setupComplete.value && !setupEditorVisible.value && nativeReady.value &&
+                if (!com.armsx2.shell.ShellMode.active && setupComplete.value && !setupEditorVisible.value && nativeReady.value &&
                     eState.value == EmuState.STOPPED && pendingExternalLaunch.value == null
                 ) {
                     com.armsx2.DriverUpdateOffer.lookOnce(applicationContext)
@@ -3466,9 +3505,9 @@ open class MainActivityRuntime : ComponentActivity() {
             val missingCpu = missingCpuFeature
             if (missingCpu != null) {
                 CpuUnsupportedScreen(missingCpu)
-            } else if (!setupComplete.value || setupEditorVisible.value) {
+            } else if (!com.armsx2.shell.ShellMode.active && (!setupComplete.value || setupEditorVisible.value)) {
                 com.armsx2.ui.onboarding.OnboardingScreen()
-            } else if (setupComplete.value) {
+            } else if (setupComplete.value || com.armsx2.shell.ShellMode.active) {
                 // The chosen data folder could not be reached at startup (see waitForDataRoot).
                 // Back / Retry is the default: falling back is the choice that has to be made on
                 // purpose, because saves made in app-private storage are not where the player's
@@ -3571,6 +3610,7 @@ open class MainActivityRuntime : ComponentActivity() {
                 // PS2 Mode, and its way out, play the BIOS's own music (Ps2Music) in the library's place.
                 val ps2Music = com.armsx2.ui.ps2.Ps2Mode.active.value || com.armsx2.ui.ps2.Ps2Shutdown.running.value
                 androidx.compose.runtime.LaunchedEffect(eState.value, com.armsx2.LibraryMusic.enabled.value, ps2Music) {
+                    if (com.armsx2.shell.ShellMode.active) return@LaunchedEffect
                     if (ps2Music) {
                         com.armsx2.LibraryMusic.stop(this@MainActivityRuntime)
                         return@LaunchedEffect
@@ -3618,6 +3658,7 @@ open class MainActivityRuntime : ComponentActivity() {
                 // Whether a game ran since PS2 Mode's music last played for its menus.
                 val ps2WasInGame = androidx.compose.runtime.remember { booleanArrayOf(false) }
                 androidx.compose.runtime.LaunchedEffect(pauseMenuUp, com.armsx2.PauseMusic.enabled.value, ps2Music, eState.value) {
+                    if (com.armsx2.shell.ShellMode.active) return@LaunchedEffect
                     if (ps2Music) {
                         // PS2 Mode's in-game menu plays the BIOS's main theme; the game plays alone.
                         com.armsx2.PauseMusic.stop()
@@ -3752,7 +3793,8 @@ open class MainActivityRuntime : ComponentActivity() {
                         // written for. Keyed on the actual stuck condition instead, and it RETRIES:
                         // the native resume() only acts when the VM is exactly Paused and there is
                         // no retry anywhere, so a resume issued a moment too early is simply lost.
-                        val stuckPaused = !WindowImpl.frontendCovers &&
+                        val stuckPaused = !com.armsx2.shell.ShellMode.active &&
+                            !WindowImpl.frontendCovers &&
                             eState.value == EmuState.PAUSED &&
                             !WindowImpl.showLibrary.value &&
                             !com.armsx2.ui.touch.TouchControls.editMode.value &&
@@ -3856,6 +3898,27 @@ open class MainActivityRuntime : ComponentActivity() {
                                         )
                                     }
                                 }
+                            } else if (com.armsx2.shell.ShellMode.active) {
+                                // Tekken 5 Native shell mode: no library.
+                                // Black starting screen until the game boots;
+                                // a stuck boot offers a way back (below).
+                                Box(Modifier.align(Alignment.Center)) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            "TEKKEN 5 NATIVE",
+                                            fontSize = 28.sp,
+                                            color = androidx.compose.ui.graphics.Color.White,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        )
+                                        Text(
+                                            "Starting game\u2026",
+                                            fontSize = 16.sp,
+                                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier.padding(top = 12.dp),
+                                        )
+                                    }
+                                }
                             } else {
                                 // Games list — replaces the old runtime-test panel.
                                 // The tests still run automatically on first composition
@@ -3901,14 +3964,20 @@ open class MainActivityRuntime : ComponentActivity() {
                 Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    com.armsx2.ui.friends.FriendOnlineBanner()
-                    // Remote play: a friend joining or leaving as player 2, for the host.
-                    com.armsx2.remoteplay.RemotePlayNoticeBanner()
+                if (!com.armsx2.shell.ShellMode.active) {
+                    androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        com.armsx2.ui.friends.FriendOnlineBanner()
+                        // Remote play: a friend joining or leaving as player 2, for the host.
+                        com.armsx2.remoteplay.RemotePlayNoticeBanner()
+                    }
                 }
             }
             }
         }
+        // Tekken 5 Native shell mode: our DualShock 2 touch overlay +
+        // pause button over the game (the core's own touch controls
+        // and in-game overlay are suppressed in WindowImpl).
+        com.armsx2.shell.ShellMode.attachOverlay(this)
     }
 
     /** In place of everything else when this APK needs instructions the CPU lacks. */

@@ -1,0 +1,43 @@
+package id.satirr.tekken5native;
+
+/**
+ * Intent contract between our launcher (main process) and the ARMSX2
+ * core activity (com.armsx2.Main, running in the ":core" process).
+ *
+ * v0.9 architecture: this launcher is the only entry point. The core
+ * is only the emulation engine (libemucore.so) behind it; its own
+ * frontend/library/setup wizard never shows. Play starts the core
+ * activity with EXTRA_SHELL=true plus the ISO path in "path" (the
+ * core's existing external-launch extra), the prepared BIOS path,
+ * and the effective Settings values. The core side reads these in
+ * com.armsx2.shell.ShellMode and applies them to its real config
+ * (ConfigStore global settings) before booting, so every value here
+ * is a setting the core actually honours:
+ *   renderer       "auto" | "vulkan" | "opengl"  (OutputSettings.renderer)
+ *   fastBoot       skip BIOS startup animation   (EmuCoreSettings.enableFastBoot)
+ *   upscaleFloat   internal resolution multiplier (OutputSettings.upscaleFloat)
+ *   eeCycleRate    -3..0 EE underclock steps      (CpuSettings.eeCycleRate)
+ *   fpsCounter     native OSD FPS                 (OsdSettings.osdShowFps)
+ *   muted          audio mute                     (AudioSettings.audioMuted)
+ * Settings with no real core equivalent are not sent and are not
+ * shown as connected in our Settings screen.
+ */
+public final class ShellContract {
+    private ShellContract() {}
+
+    /** Core activity class (com.armsx2.Main extends MainActivityRuntime). */
+    public static final String CORE_ACTIVITY = "com.armsx2.Main";
+
+    /** Existing core external-launch extra: path/URI of the game image. */
+    public static final String EXTRA_PATH = "path";
+    /** Marks a launch from our launcher: shell mode, no ARMSX2 frontend. */
+    public static final String EXTRA_SHELL = "id.satirr.tekken5native.SHELL";
+    /** Absolute path of the prepared BIOS file in the core BIOS folder. */
+    public static final String EXTRA_BIOS_PATH = "id.satirr.tekken5native.BIOS_PATH";
+    public static final String EXTRA_RENDERER = "id.satirr.tekken5native.RENDERER";
+    public static final String EXTRA_FAST_BOOT = "id.satirr.tekken5native.FAST_BOOT";
+    public static final String EXTRA_UPSCALE = "id.satirr.tekken5native.UPSCALE";
+    public static final String EXTRA_EE_CYCLE_RATE = "id.satirr.tekken5native.EE_CYCLE_RATE";
+    public static final String EXTRA_FPS_COUNTER = "id.satirr.tekken5native.FPS_COUNTER";
+    public static final String EXTRA_MUTED = "id.satirr.tekken5native.MUTED";
+}

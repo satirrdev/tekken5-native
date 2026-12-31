@@ -1,4 +1,4 @@
-# Local toolchains and legacy engine (not part of v0.8)
+# Local toolchains and legacy engine (not part of v0.9)
 toolchain-armsx2/
 runtime-arm64/
 Tekken5NativeRecomp/
@@ -8,7 +8,7 @@ evidence/
 *.apk
 *.aab
 *.idsig
-tekken5-native-v0.8-source.tar.gz
+tekken5-native-v0.9-source.tar.gz
 armsx2-core/platforms/android/app/build/
 armsx2-core/platforms/android/build/
 .gradle/

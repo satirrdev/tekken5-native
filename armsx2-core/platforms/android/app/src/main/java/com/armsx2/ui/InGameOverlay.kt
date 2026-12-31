@@ -265,6 +265,9 @@ object InGameOverlay {
     }
 
     fun open() {
+        // Tekken 5 Native shell mode: the ARMSX2 in-game overlay never
+        // shows; our launcher's pause dialog replaces it.
+        if (com.armsx2.shell.ShellMode.active) return
         if (WindowImpl.overlayVisible.value) return
         loadRunningGame()
         hardcoreOn.value = runCatching { NativeApp.isHardcoreMode() }.getOrDefault(false)

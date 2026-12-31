@@ -10,15 +10,26 @@ MediaTek devices.
 
 ## What is inside
 
+**Our launcher is the app.** The landscape menu (Play / Saves /
+Import ISO / Cheats / Settings), the DualShock 2 touch overlay, and
+the English Settings/Diagnostics are the entry point and the only
+frontend. The ARMSX2 core is only the emulation engine behind it
+(`libemucore.so`, running in a separate `:core` process); its own
+frontend/library/setup wizard never shows. (v0.8 mistakenly shipped
+the ARMSX2 frontend as the entry point; v0.9 fixes that.)
+
 - `armsx2-core/` — ARMSX2 3.1 (pinned commit `6812270467`) with our
   modifications: fully offline (no INTERNET permission), proprietary /
   remote-play components removed, defaults tuned for Mali-G57-class
-  GPUs, and the built-in experimental **OpenPS2BIOS 0.8** replacement
-  BIOS bundled as an option.
-- `launcher/` — launcher skin source (landscape menu, DualShock 2
-  touch overlay, English Settings/Diagnostics).
+  GPUs, the built-in experimental **OpenPS2BIOS 0.8** replacement
+  BIOS, shell mode (`com.armsx2.shell.ShellMode`) that hides the
+  ARMSX2 frontend and attaches our overlay, and our launcher sources
+  in the app module (`id.satirr.tekken5native`).
+- `launcher/` — the same launcher sources kept as the canonical
+  shell tree (landscape menu, DualShock 2 touch overlay, English
+  Settings/Diagnostics).
 - `gpl/` — GPL-3.0 license text, attribution, removed-components note.
-- `.github/workflows/build-v08.yml` — GitHub Actions CI that builds
+- `.github/workflows/build-v09.yml` — GitHub Actions CI that builds
   the APK and the GPL corresponding-source package.
 
 ## BIOS and game data
@@ -36,13 +47,15 @@ MediaTek devices.
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.8** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.9** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 8 / versionName 0.8, verifies
-the APK (no INTERNET permission, no legacy engine library), and
-uploads two artifacts: the APK and the GPL source package.
+`id.satirr.tekken5native`, versionCode 9 / versionName 0.9, verifies
+the APK (launchable activity is our launcher, no INTERNET
+permission, `libemucore.so` present, no legacy engine library,
+OpenPS2BIOS + license present, fast boot default on), and uploads
+two artifacts: the APK and the GPL source package.
 
 ## Attribution and license
 

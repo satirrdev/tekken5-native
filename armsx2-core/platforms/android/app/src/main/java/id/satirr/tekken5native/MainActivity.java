@@ -1,0 +1,1563 @@
+package id.satirr.tekken5native;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.OpenableColumns;
+import android.database.Cursor;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.*;
+import java.io.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import com.armsx2.R;
+
+/**
+ * Tekken 5 Native launcher v0.9 (original shell code; layout/visual
+ * language follows the PES 6 Native launcher at the user's request;
+ * no Bandai Namco assets/logos/covers are bundled).
+ *
+ * This launcher is the app's only entry point: home, DualShock 2
+ * touch overlay, Settings/Diagnostics, ISO import slot and BIOS
+ * import slot. Emulation is the ARMSX2 core (libemucore.so) running
+ * in the ":core" process behind this launcher; the core's own
+ * frontend/library/setup wizard never shows (shell mode, see
+ * ShellContract). v0.8 shipped the ARMSX2 frontend as the entry
+ * point by mistake; v0.9 fixes that.
+ *
+ * The APK contains no game data and no Sony BIOS: the USA ISO
+ * (SLUS-21059, PAL SCES-53202 secondary) is imported by the user
+ * from their own copy, with no verification gate. For the BIOS, an
+ * imported dump from the user's own console always wins; otherwise
+ * the built-in experimental OpenPS2BIOS 0.8 (MIT, no Sony firmware)
+ * is seeded into the core BIOS folder. Fast boot (skip BIOS startup
+ * animation) is on by default. All user-visible text is in English;
+ * the app is fully offline.
+ */
+public class MainActivity extends Activity {
+    static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46;
+    static final String VERSION = "0.9";
+    static final int ACCENT = 0xFFD81E28;
+
+    // Persistent pipeline stages (prefs "pipeline_state").
+    static final String ST_NO_ISO = "no_iso";
+    static final String ST_IMPORTED = "imported";            // ISO imported, ready to play
+    static final String ST_RUNTIME_MISSING = "runtime_missing"; // ARMSX2 core not packaged yet
+    static final String ST_READY = "ready";                  // core started
+
+    SharedPreferences prefs;
+    TextView statusView;
+    TextView biosStatusView;
+    /** True when the BIOS picker was opened from the Play BIOS guide,
+     *  so a successful import returns to the home screen (Play next)
+     *  instead of Settings. */
+    boolean biosImportFromPlay;
+    ImageView coverView, logoImage;
+    LinearLayout logoText;
+    Button playBtn;
+    FrameLayout root;
+    LinearLayout overlay;
+    TouchControlsView touchPreview;
+    TextView diagnosticsView;
+    String pendingLogText; // captured at SAVE LOG tap, written in onActivityResult
+    final Handler ui = new Handler(Looper.getMainLooper());
+
+    File gameDir() { File f = new File(getFilesDir(), "game"); f.mkdirs(); return f; }
+    File isoFile() { return new File(gameDir(), "tekken5.iso"); }
+    File biosDir() { File f = new File(getFilesDir(), "bios"); f.mkdirs(); return f; }
+    /** Imported BIOS file, or null. The shell never verifies it. */
+    File biosFile() {
+        String path = prefs.getString("bios_path", "");
+        if (!path.isEmpty()) {
+            File f = new File(path);
+            if (f.exists() && f.length() > 0) return f;
+        }
+        File[] files = biosDir().listFiles();
+        if (files != null)
+            for (File f : files)
+                // Skip the in-progress import temp file: a half-copied
+                // BIOS must never count as ready.
+                if (f.isFile() && f.length() > 0
+                        && !f.getName().endsWith(".part")) return f;
+        return null;
+    }
+    boolean biosPresent() { return biosFile() != null; }
+    String biosName() {
+        File f = biosFile();
+        return f == null ? "" : prefs.getString("bios_name", f.getName());
+    }
+
+    int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    GradientDrawable bg(int color, int radius, int stroke) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(radius));
+        if (stroke != 0) g.setStroke(dp(1), stroke);
+        return g;
+    }
+    TextView tv(String s, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s); t.setTextSize(size); t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+    Button btn(String s, int color, int textColor) {
+        Button b = new Button(this);
+        b.setText(s); b.setTextColor(textColor); b.setTextSize(16);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(bg(color, 4, color == Color.TRANSPARENT ? 0xFF888888 : 0));
+        b.setPadding(dp(18), dp(10), dp(18), dp(10));
+        return b;
+    }
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        buildHome();
+    }
+
+    void buildHome() {
+        root = new FrameLayout(this);
+        coverView = new ImageView(this);
+        coverView.setImageResource(R.drawable.tekken5_cover);
+        coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        root.addView(coverView, new FrameLayout.LayoutParams(-1, -1));
+        View scrim = new View(this);
+        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00000000, 0xE6000000});
+        scrim.setBackground(gd);
+        root.addView(scrim, new FrameLayout.LayoutParams(-1, dp(300), Gravity.BOTTOM));
+
+        // Top-left logo (generic; official artwork only from the user's ISO/image)
+        LinearLayout logo = new LinearLayout(this);
+        logo.setOrientation(LinearLayout.HORIZONTAL); logo.setGravity(Gravity.CENTER_VERTICAL);
+        logoImage = new ImageView(this);
+        logoImage.setScaleType(ImageView.ScaleType.FIT_START);
+        logoImage.setAdjustViewBounds(true);
+        logoImage.setVisibility(View.GONE);
+        logo.addView(logoImage, new LinearLayout.LayoutParams(-2, dp(64)));
+        logoText = new LinearLayout(this);
+        logoText.setOrientation(LinearLayout.HORIZONTAL); logoText.setGravity(Gravity.CENTER_VERTICAL);
+        TextView mark = tv(" T5 ", 18, Color.WHITE, true);
+        mark.setBackground(bg(ACCENT, 3, 0));
+        logoText.addView(mark);
+        TextView name = tv("  TEKKEN 5 NATIVE", 16, Color.WHITE, true);
+        name.setLetterSpacing(0.18f);
+        logoText.addView(name);
+        logo.addView(logoText);
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        logoLp.setMargins(dp(28), dp(22), 0, 0);
+        root.addView(logo, logoLp);
+
+        // Top-right gear (Settings; no globe/download: the app is offline)
+        LinearLayout topRight = new LinearLayout(this);
+        topRight.setOrientation(LinearLayout.HORIZONTAL);
+        Button gear = btn("\u2699", 0xCC111111, Color.WHITE);
+        gear.setOnClickListener(v -> showSettings());
+        topRight.addView(gear);
+        FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        trLp.setMargins(0, dp(18), dp(24), 0);
+        root.addView(topRight, trLp);
+
+        // Bottom-left block: title, status, buttons (PES6 pattern)
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.addView(tv("Tekken 5 \u00B7 PlayStation 2 \u00B7 USA (" + IsoDisc.USA_SERIAL + ")",
+                13, 0xFFCCCCCC, false));
+        bottom.addView(tv("TEKKEN 5", 54, Color.WHITE, true));
+        statusView = tv("", 14, Color.WHITE, true);
+        bottom.addView(statusView);
+        // BIOS status is always visible on the home screen (stage 9),
+        // whatever the ISO/core state, and tappable: it opens the
+        // import guide with an Import BIOS button.
+        biosStatusView = tv("", 13, Color.WHITE, true);
+        biosStatusView.setPadding(0, dp(4), 0, 0);
+        biosStatusView.setOnClickListener(v -> showBiosGuide());
+        bottom.addView(biosStatusView);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        playBtn = btn("\u25B6  Play", ACCENT, Color.WHITE);
+        playBtn.setOnClickListener(v -> onPlay());
+        row.addView(playBtn, new LinearLayout.LayoutParams(dp(170), dp(56)));
+        addMenuBtn(row, "Saves", dp(120), v -> showSaves());
+        addMenuBtn(row, "Import ISO", dp(160), v -> pickIso());
+        addMenuBtn(row, "Cheats", dp(120), v -> showCheats());
+        addMenuBtn(row, "Settings", dp(140), v -> showSettings());
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-2, -2);
+        rowLp.setMargins(0, dp(14), 0, 0);
+        bottom.addView(row, rowLp);
+        FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        bLp.setMargins(dp(36), 0, 0, dp(30));
+        root.addView(bottom, bLp);
+
+        // Credit + YouTube at the bottom-right corner (like PES6)
+        LinearLayout credit = new LinearLayout(this);
+        credit.setOrientation(LinearLayout.HORIZONTAL);
+        credit.setGravity(Gravity.CENTER_VERTICAL);
+        Button yt = btn("\u25B6 YouTube", 0xCC111111, Color.WHITE);
+        yt.setOnClickListener(v -> openYouTube());
+        credit.addView(yt, new LinearLayout.LayoutParams(-2, dp(44)));
+        credit.addView(tv("  Created by Satirr Dev", 13, 0xFFDDDDDD, true));
+        FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        cLp.setMargins(0, 0, dp(28), dp(100));
+        root.addView(credit, cLp);
+
+        overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        // Fully opaque (was 0xF2 alpha in v0.3: the home logo showed through
+        // behind the Settings/Saves/Cheats header and overlapped its title).
+        overlay.setBackgroundColor(0xFF0A0A0C);
+        overlay.setElevation(dp(8));
+        overlay.setVisibility(View.GONE);
+        root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+
+        setContentView(root);
+        applyArtwork();
+        refreshStatus();
+    }
+
+    void addMenuBtn(LinearLayout row, String label, int width, View.OnClickListener l) {
+        Button b = btn(label, 0x66000000, Color.WHITE);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, dp(56));
+        lp.setMargins(dp(10), 0, 0, 0);
+        row.addView(b, lp);
+    }
+
+    String human(long bytes) {
+        if (bytes >= 1L << 30) return String.format(Locale.US, "%.2f GB", bytes / 1073741824.0);
+        if (bytes >= 1L << 20) return String.format(Locale.US, "%.0f MB", bytes / 1048576.0);
+        return bytes + " B";
+    }
+
+    // ---------- Persistent pipeline state ----------
+    String pipelineState() { return prefs.getString("pipeline_state", ST_NO_ISO); }
+
+    /**
+     * An ISO is present and can be played. Presence is the only condition:
+     * no hash, exact-size, or serial check gates Play (since v0.4).
+     */
+    boolean isoPresent() {
+        File iso = isoFile();
+        return iso.exists() && iso.length() > 0;
+    }
+
+    /** Detected region ("USA"/"PAL"); defaults to USA when unknown. */
+    String isoRegion() {
+        return "PAL".equals(prefs.getString("iso_region", "")) ? "PAL" : "USA";
+    }
+
+    /** Detected serial, or the USA default when it could not be read. */
+    String isoSerial() {
+        String serial = prefs.getString("iso_serial", "");
+        return serial.isEmpty() ? IsoDisc.USA_SERIAL : serial;
+    }
+
+    /**
+     * Lazy serial migration (v0.5). An ISO imported before v0.4 (or whose
+     * serial could not be read at import time) has no
+     * "iso_serial_detected" record, so diagnostics used to claim
+     * "serial not readable, defaulted to USA" even when a serial/region
+     * was already stored. When the status, diagnostics, or Play first
+     * needs the serial, re-read it once from the already-imported ISO
+     * file and store the result. The attempt is stamped per launcher
+     * version + ISO file identity ("iso_serial_check"), so it runs at
+     * most once per imported file per version, never on every refresh.
+     *
+     * This is not a verification step: it reads only the volume
+     * descriptors, root directory, and SYSTEM.CNF head, it never rejects
+     * or delays Play, and any failure simply keeps the stored values /
+     * USA default. Play proceeds either way.
+     */
+    void ensureSerialDetected() {
+        try {
+            if (prefs.getBoolean("iso_serial_detected", false)) return;
+            if (!isoPresent()) return;
+            String checkKey = VERSION + "|" + isoCacheKey();
+            if (checkKey.equals(prefs.getString("iso_serial_check", ""))) return;
+            String serial = null;
+            try { serial = IsoDisc.readSerial(isoFile()); }
+            catch (Exception ignored) {}
+            SharedPreferences.Editor ed = prefs.edit()
+                .putString("iso_serial_check", checkKey);
+            if (serial != null) {
+                String region = IsoDisc.regionOf(serial);
+                ed.putString("iso_serial", serial)
+                  .putString("iso_region", region != null ? region : "USA")
+                  .putBoolean("iso_serial_detected", true);
+            }
+            // Unreadable: keep whatever serial/region is already stored
+            // (legacy imports) or the USA default; only the stamp is saved
+            // so the read is not retried until the file or version changes.
+            ed.apply();
+        } catch (Exception ignored) {
+            // Serial detection must never block the launcher or Play.
+        }
+    }
+
+    /**
+     * Honest diagnostics wording for where the shown serial came from:
+     * actually read from SYSTEM.CNF, read but an unknown region, not
+     * readable (USA assumed), or a stored legacy value that could not be
+     * re-read. Call ensureSerialDetected() first.
+     */
+    String serialSourceText() {
+        if (prefs.getBoolean("iso_serial_detected", false)) {
+            return IsoDisc.regionOf(isoSerial()) != null
+                ? "serial detected from SYSTEM.CNF"
+                : "serial detected from SYSTEM.CNF; unknown region, defaulted to USA";
+        }
+        String stored = prefs.getString("iso_serial", "");
+        if ((!stored.isEmpty() && !IsoDisc.USA_SERIAL.equalsIgnoreCase(stored))
+                || "PAL".equals(isoRegion()))
+            return "serial not re-read from SYSTEM.CNF; stored region kept";
+        return "serial not readable from SYSTEM.CNF, defaulted to USA";
+    }
+
+    /**
+     * Local cache identity for the imported ISO: size + mtime + file name.
+     * Deliberately not a content hash, so nothing has to be computed or
+     * matched before the game can start.
+     */
+    String isoCacheKey() {
+        File iso = isoFile();
+        String name = prefs.getString("iso_name", "tekken5.iso")
+            .replaceAll("[^A-Za-z0-9._-]", "_");
+        return iso.length() + "-" + iso.lastModified() + "-" + name;
+    }
+
+    /** Is the ARMSX2 core packaged in this APK? (libemucore.so) */
+    boolean coreInstalled() { return Armsx2Core.coreInstalled(this); }
+
+    void refreshStatus() {
+        ensureSerialDetected();
+        if (isoPresent()) {
+            String name = prefs.getString("iso_name", "tekken5.iso");
+            if (coreInstalled()) {
+                statusView.setText("\u25A0 Game ready \u00B7 " + name + " \u00B7 "
+                    + isoRegion() + " (" + isoSerial() + ")"
+                    + " \u00B7 v" + VERSION);
+                statusView.setTextColor(0xFF7DFF8A);
+                playBtn.setAlpha(1f);
+            } else {
+                statusView.setText("\u25A0 Game ready \u00B7 " + name + " \u00B7 "
+                    + isoRegion() + " (" + isoSerial()
+                    + ") \u00B7 ARMSX2 core library missing from this APK (v" + VERSION + ")");
+                statusView.setTextColor(0xFFFFC46B);
+                playBtn.setAlpha(0.75f);
+            }
+        } else {
+            statusView.setText("\u25A0 No game yet \u00B7 Import ISO to play \u00B7 v"
+                + VERSION);
+            statusView.setTextColor(0xFFFFC46B);
+            playBtn.setAlpha(0.55f);
+        }
+        if (biosStatusView != null) {
+            biosStatusView.setText(BiosGuide.homeStatusLine(
+                biosPresent(), biosName()));
+            biosStatusView.setTextColor(biosPresent()
+                ? 0xFF7DFF8A : 0xFFCCCCCC);
+        }
+    }
+
+    /** BIOS guide dialog (home BIOS line tap): why a BIOS is needed,
+     *  why it cannot be skipped, where the AetherSX2 file usually is,
+     *  and a direct Import BIOS button. Never a dead end. */
+    void showBiosGuide() {
+        new AlertDialog.Builder(this)
+            .setTitle(biosPresent()
+                ? BiosGuide.STATUS_READY + " - " + biosName()
+                : BiosGuide.STATUS_BUILTIN + " - OpenPS2BIOS")
+            .setMessage(BiosGuide.GUIDE_TEXT)
+            .setPositiveButton(biosPresent() ? "Replace BIOS" : "Import BIOS",
+                (d, w) -> { biosImportFromPlay = false; pickBios(); })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    static final int REQ_RUNTIME = 44;
+
+    /**
+     * Play: prepare the BIOS for the core, then start the ARMSX2 core
+     * activity (com.armsx2.Main) in shell mode in its ":core" process
+     * with the ISO path and the effective Settings. No verification
+     * step: presence of the imported ISO is the only condition. Our
+     * DualShock 2 overlay is attached over the game by the core side
+     * (ShellMode); leaving the game returns here.
+     */
+    void onPlay() {
+        // Normally a no-op here (the home status already ran the lazy
+        // serial migration); it never gates or fails Play either way.
+        ensureSerialDetected();
+        if (!isoPresent()) {
+            new AlertDialog.Builder(this)
+                .setTitle("No game yet")
+                .setMessage("Import your Tekken 5 ISO first, then press Play. "
+                    + "The ISO is copied into this app; your original file "
+                    + "is not modified.")
+                .setPositiveButton("Import ISO", (d, w) -> pickIso())
+                .setNegativeButton("Close", null)
+                .show();
+            return;
+        }
+        if (!coreInstalled()) {
+            alert("Core missing",
+                "The ARMSX2 core library (libemucore.so) is missing from "
+                + "this APK, so the game cannot start. Reinstall the "
+                + "complete Tekken 5 Native v" + VERSION + " APK.");
+            return;
+        }
+        final File iso = isoFile();
+        new Thread(() -> {
+            try {
+                File bios = prepareCoreBios();
+                ui.post(() -> launchCore(iso, bios));
+            } catch (Exception e) {
+                ui.post(() -> alert("Could not prepare the BIOS",
+                    String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+
+    /**
+     * Put the BIOS the core will boot from into the core BIOS folder
+     * (externalFilesDir/bios, where the core expects it). An imported
+     * BIOS dump always wins and is copied there; otherwise the
+     * built-in OpenPS2BIOS 0.8 from assets is seeded there. Returns
+     * the prepared file; its path goes to the core as an intent extra
+     * and the core side records it in its own prefs (this process
+     * never writes the core's SharedPreferences, which would be
+     * unsafe across processes).
+     */
+    File prepareCoreBios() throws IOException {
+        File ext = getExternalFilesDir(null);
+        File dir = new File(ext != null ? ext : getFilesDir(), "bios");
+        if (!dir.exists() && !dir.mkdirs())
+            throw new IOException("Could not create the BIOS folder.");
+        File imported = biosFile();
+        if (imported != null) {
+            File dest = new File(dir, BiosGuide.safeStoredName(imported.getName()));
+            copyFile(imported, dest);
+            prefs.edit().putString("bios_source", "imported").apply();
+            return dest;
+        }
+        File dest = new File(dir, "OpenPS2BIOS-0.8.bin");
+        if (!dest.exists() || dest.length() == 0) {
+            try (InputStream in = getAssets().open("bios/OpenPS2BIOS-0.8.bin");
+                 OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+        }
+        prefs.edit().putString("bios_source", "openps2bios").apply();
+        return dest;
+    }
+
+    static void copyFile(File src, File dest) throws IOException {
+        if (src.getCanonicalPath().equals(dest.getCanonicalPath())) return;
+        File tmp = new File(dest.getParentFile(), dest.getName() + ".part");
+        try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+             OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        if (dest.exists()) dest.delete();
+        if (!tmp.renameTo(dest)) {
+            tmp.delete();
+            throw new IOException("Could not copy " + src.getName()
+                + " into the core BIOS folder.");
+        }
+    }
+
+    /** Effective Settings snapshot text (Diagnostics session record). */
+    String settingsSnapshot() {
+        return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Auto"))
+            + " \u00B7 Internal resolution "
+            + PerfStats.internalResolutionLabel(prefs.getString("internal_res", "Auto"))
+            + " \u00B7 Fast boot " + (prefs.getBoolean("fast_boot", true) ? "on" : "off")
+            + " \u00B7 EE cycle scale "
+            + PerfStats.eeCycleScaleLabel(prefs.getString("ee_cycle_scale", "100%"))
+            + " \u00B7 FPS counter " + (prefs.getBoolean("fps_counter", true) ? "on" : "off")
+            + " \u00B7 Mute " + (prefs.getBoolean("mute", false) ? "on" : "off")
+            + " \u00B7 BIOS " + prefs.getString("bios_source", "openps2bios");
+    }
+
+    void launchCore(File iso, File bios) {
+        // Session record for Diagnostics: counter, settings snapshot,
+        // thermal status, wall-clock start. Guest frame counts live
+        // in the core process and are not claimed here.
+        int session = prefs.getInt("perf_session_counter", 0) + 1;
+        prefs.edit()
+            .putInt("perf_session_counter", session)
+            .putInt("perf_session_number", session)
+            .putString("perf_prev_settings",
+                prefs.getString("perf_session_settings", ""))
+            .putString("perf_session_settings", settingsSnapshot())
+            .putLong("perf_session_start_elapsed_ms", SystemClock.elapsedRealtime())
+            .putLong("perf_session_start_wall_ms", System.currentTimeMillis())
+            .putLong("perf_session_end_elapsed_ms", 0)
+            .putInt("perf_session_thermal_start", ThermalStatus.current(this))
+            .apply();
+
+        Intent i = new Intent();
+        i.setClassName(getPackageName(), ShellContract.CORE_ACTIVITY);
+        i.putExtra(ShellContract.EXTRA_PATH, Uri.fromFile(iso).toString());
+        i.putExtra(ShellContract.EXTRA_SHELL, true);
+        i.putExtra(ShellContract.EXTRA_BIOS_PATH, bios.getAbsolutePath());
+        i.putExtra(ShellContract.EXTRA_RENDERER, coreRendererValue());
+        i.putExtra(ShellContract.EXTRA_FAST_BOOT, prefs.getBoolean("fast_boot", true));
+        i.putExtra(ShellContract.EXTRA_UPSCALE, coreUpscaleValue());
+        i.putExtra(ShellContract.EXTRA_EE_CYCLE_RATE, coreEeCycleRateValue());
+        i.putExtra(ShellContract.EXTRA_FPS_COUNTER, prefs.getBoolean("fps_counter", true));
+        i.putExtra(ShellContract.EXTRA_MUTED, prefs.getBoolean("mute", false));
+        startActivityForResult(i, REQ_RUNTIME);
+    }
+
+    /** Settings renderer -> core renderer value ("auto"/"vulkan"/"opengl"). */
+    String coreRendererValue() {
+        switch (PerfStats.rendererCode(prefs.getString("renderer", "Auto"))) {
+            case Armsx2Core.RENDERER_VULKAN: return "vulkan";
+            case Armsx2Core.RENDERER_OPENGL: return "opengl";
+            default: return "auto";
+        }
+    }
+
+    /** Settings internal resolution -> core upscale multiplier. */
+    float coreUpscaleValue() {
+        switch (PerfStats.internalResolutionCode(
+                prefs.getString("internal_res", "Auto"))) {
+            case Armsx2Core.INTERNAL_HALF: return 0.5f;
+            case Armsx2Core.INTERNAL_FULL: return 1.0f;
+            default:
+                return GpuProbe.probe().tier() == GpuTier.TIER_LOW ? 0.5f : 1.0f;
+        }
+    }
+
+    /** Settings EE cycle scale -> core EECycleRate step (-3=50%, -1=75%, 0=100%). */
+    int coreEeCycleRateValue() {
+        switch (PerfStats.eeCycleScalePercent(
+                prefs.getString("ee_cycle_scale", "100%"))) {
+            case Armsx2Core.EE_CYCLE_50: return -3;
+            case Armsx2Core.EE_CYCLE_75: return -1;
+            default: return 0;
+        }
+    }
+
+    // ---------- Import ISO / BIOS (SAF, no verification) ----------
+    void pickIso() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_ISO);
+    }
+
+    /** BIOS slot: the ARMSX2/PCSX2 core needs a PS2 BIOS file from
+     *  the user's own console (no skip-BIOS/HLE in this core; see
+     *  BiosGuide). Import is only ever this explicit SAF picker tap:
+     *  the app never reads another app's folder by itself. Any file
+     *  name/extension is accepted (.bin/.rom/.img/free name) with no
+     *  hash/size gate; the shell only stores the picked file and
+     *  passes its path to the core at Play. It never downloads or
+     *  bundles a BIOS. */
+    void pickBios() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_BIOS);
+    }
+
+    void importBios(Uri uri) {
+        ProgressDialogShim pd = new ProgressDialogShim(this, "Importing BIOS\u2026");
+        new Thread(() -> {
+            // Copy to a temp file first and only replace the old BIOS
+            // after the copy succeeds, so a failed re-import cannot
+            // destroy a working BIOS slot.
+            File tmp = new File(biosDir(), ".bios-import.part");
+            try {
+                String name = displayName(uri);
+                if (name == null || name.trim().isEmpty()) name = "bios.bin";
+                String safe = BiosGuide.safeStoredName(name);
+                File dest = new File(biosDir(), safe);
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new IOException("Could not open the selected file");
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                if (tmp.length() == 0) {
+                    tmp.delete();
+                    throw new IOException("The selected BIOS file is empty, so it "
+                        + "cannot contain BIOS firmware. Pick your PS2 BIOS file "
+                        + "again - the same file you use in AetherSX2 works.");
+                }
+                if (dest.exists()) dest.delete();
+                if (!tmp.renameTo(dest))
+                    throw new IOException("Could not store the imported BIOS file");
+                // One BIOS slot: remove any previous BIOS file.
+                File[] old = biosDir().listFiles();
+                if (old != null)
+                    for (File f : old)
+                        if (!f.equals(dest)) f.delete();
+                prefs.edit().putString("bios_name", name)
+                    .putString("bios_path", dest.getAbsolutePath()).apply();
+                final String fName = name;
+                final long fSize = dest.length();
+                final boolean fromPlay = biosImportFromPlay;
+                biosImportFromPlay = false;
+                ui.post(() -> {
+                    pd.dismiss(); refreshStatus();
+                    if (!fromPlay) showSettings();
+                    alert(BiosGuide.STATUS_READY,
+                        fName + " imported (" + human(fSize) + ").\n\n"
+                        + (fromPlay
+                            ? "Press Play to boot straight into the game."
+                            : "Press Play on the home screen to boot straight "
+                                + "into the game."));
+                });
+            } catch (Exception e) {
+                tmp.delete();
+                biosImportFromPlay = false;
+                ui.post(() -> {
+                    pd.dismiss();
+                    new AlertDialog.Builder(this)
+                        .setTitle("BIOS import failed")
+                        .setMessage(String.valueOf(e.getMessage()))
+                        .setPositiveButton("Try again",
+                            (d, w) -> pickBios())
+                        .setNegativeButton("Close", null).show();
+                });
+            }
+        }).start();
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_RUNTIME) {
+            // Back from the game (core process has exited): close the
+            // session record and refresh the home status.
+            prefs.edit()
+                .putLong("perf_session_end_elapsed_ms",
+                    SystemClock.elapsedRealtime())
+                .putInt("perf_session_thermal_end",
+                    ThermalStatus.current(this))
+                .apply();
+            refreshStatus();
+            return;
+        }
+        if (req == REQ_LOG) {
+            // SAVE LOG: cancelling the document picker is a silent no-op.
+            if (res == RESULT_OK && data != null && data.getData() != null)
+                writeLogTo(data.getData());
+            pendingLogText = null;
+            return;
+        }
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (req == REQ_ISO) importIso(uri);
+        else if (req == REQ_BIOS) importBios(uri);
+        else if (req == REQ_BG) importArtwork(uri, true);
+        else if (req == REQ_LOGO) importArtwork(uri, false);
+    }
+
+    String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return c.getString(idx);
+            }
+        } catch (Exception ignored) {}
+        return "file";
+    }
+
+    /**
+     * Import = copy the chosen file into app storage, then it can be played
+     * immediately. No hash, exact-size, or serial check can reject it
+     * (since v0.4); the serial is read afterwards only to detect the region/boot
+     * ELF, defaulting to USA when unreadable. The only failure besides I/O
+     * is a file that is not a disc image at all.
+     */
+    void importIso(Uri uri) {
+        ProgressDialogShim pd = new ProgressDialogShim(this, "Importing ISO\u2026");
+        new Thread(() -> {
+            File tmp = new File(gameDir(), "tekken5.iso.part");
+            try {
+                long total = -1;
+                try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        int idx = c.getColumnIndex(OpenableColumns.SIZE);
+                        if (idx >= 0 && !c.isNull(idx)) total = c.getLong(idx);
+                    }
+                }
+                if (total > 0 && gameDir().getUsableSpace() < total)
+                    throw new IOException("Not enough free space: need " + human(total)
+                        + ", available " + human(gameDir().getUsableSpace()));
+                long done = 0;
+                try (InputStream in = new BufferedInputStream(getContentResolver().openInputStream(uri));
+                     OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
+                    byte[] buf = new byte[1 << 20];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        final long d = done, t = total;
+                        ui.post(() -> pd.update(t > 0 ? (int) (d * 100 / t) : -1,
+                            "Copying: " + human(d) + (t > 0 ? " / " + human(t) : "")));
+                    }
+                }
+                if (!IsoDisc.looksLikeIsoImage(tmp)) {
+                    tmp.delete();
+                    ui.post(() -> { pd.dismiss(); alert("Could not read that file as an ISO",
+                        "That file does not look like a disc image (no ISO9660/UDF "
+                        + "volume descriptor was found), so it cannot be booted. "
+                        + "Choose a Tekken 5 PS2 ISO file from your own copy."); });
+                    return;
+                }
+                // Lightweight, non-blocking region detection only. A
+                // serial that was read but is not a known Tekken 5 region
+                // still counts as detected (diagnostics say so honestly);
+                // only the boot region falls back to USA.
+                String serial = null;
+                try { serial = IsoDisc.readSerial(tmp); } catch (Exception ignored) {}
+                String region = IsoDisc.regionOf(serial);
+                boolean serialDetected = serial != null;
+                if (region == null) region = "USA";
+                if (!serialDetected) serial = IsoDisc.USA_SERIAL;
+                File dest = isoFile();
+                if (dest.exists()) dest.delete();
+                if (!tmp.renameTo(dest)) throw new IOException("Could not rename the imported ISO copy.");
+                String name = displayName(uri);
+                // Same stamp ensureSerialDetected() uses, so the serial
+                // read above is not repeated by the lazy migration.
+                String checkKey = VERSION + "|" + dest.length() + "-"
+                    + dest.lastModified() + "-"
+                    + name.replaceAll("[^A-Za-z0-9._-]", "_");
+                prefs.edit()
+                    .remove("iso_hash").remove("iso_sha256") // legacy v0.1-v0.3 records
+                    .putString("iso_region", region)
+                    .putString("iso_serial", serial)
+                    .putBoolean("iso_serial_detected", serialDetected)
+                    .putString("iso_serial_check", checkKey)
+                    .putString("iso_name", name)
+                    .putLong("iso_size", dest.length())
+                    .putLong("iso_mtime", dest.lastModified())
+                    .putString("pipeline_state", ST_IMPORTED)
+                    .remove("prepare_step")
+                    .apply();
+                String artNote = extractIsoArtwork(dest);
+                final String fRegion = region, fSerial = serial;
+                final boolean fDetected = serialDetected;
+                ui.post(() -> { pd.dismiss(); refreshStatus(); applyArtwork();
+                    alert("Game ready",
+                        name + " imported (" + human(dest.length()) + ")."
+                        + "\nRegion: " + fRegion + " (" + fSerial + ")"
+                        + (fDetected && IsoDisc.regionOf(fSerial) != null
+                            ? ", detected from the disc."
+                            : fDetected
+                                ? " \u2014 serial detected from the disc, but the region "
+                                    + "is unknown, so USA is assumed."
+                                : " \u2014 the disc serial could not be read, so USA is assumed.")
+                        + "\nYour original ISO was not modified." + artNote
+                        + "\n\nPress Play to go straight into the game."); });
+            } catch (Exception e) {
+                tmp.delete();
+                ui.post(() -> { pd.dismiss(); alert("Import failed", String.valueOf(e.getMessage())); });
+            }
+        }).start();
+    }
+
+    void alert(String title, String msg) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+            .setPositiveButton("OK", null).show();
+    }
+
+    void openYouTube() {
+        Uri uri = Uri.parse("https://www.youtube.com/@tirrdev");
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, uri);
+            i.setPackage("com.google.android.youtube");
+            startActivity(i);
+        } catch (Exception e) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+            catch (Exception e2) { alert("YouTube", "No browser/app is available to open youtube.com/@tirrdev"); }
+        }
+    }
+
+    // ---------- Overlay helpers (PES6 pattern) ----------
+    LinearLayout openOverlay(String title) {
+        overlay.removeAllViews();
+        overlay.setVisibility(View.VISIBLE);
+        overlay.bringToFront(); // header always above the home logo/cover
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(20), dp(14), dp(20), dp(10));
+        Button back = btn("\u2190", Color.TRANSPARENT, Color.WHITE);
+        back.setOnClickListener(v -> overlay.setVisibility(View.GONE));
+        head.addView(back);
+        TextView t = tv("  " + title, 26, 0xFFFF4B4B, true);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button done = btn("Done", ACCENT, Color.WHITE);
+        done.setOnClickListener(v -> overlay.setVisibility(View.GONE));
+        head.addView(done, new LinearLayout.LayoutParams(dp(170), dp(52)));
+        overlay.addView(head);
+        View line = new View(this); line.setBackgroundColor(ACCENT);
+        overlay.addView(line, new LinearLayout.LayoutParams(-1, dp(2)));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(18), dp(24), dp(24));
+        scroll.addView(body);
+        overlay.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        return body;
+    }
+
+    LinearLayout panel(LinearLayout parent, String title) {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setBackground(bg(0xFF141416, 4, 0xFF2A2A2E));
+        p.setPadding(dp(20), dp(16), dp(20), dp(16));
+        TextView t = tv(title, 19, Color.WHITE, true);
+        t.setLetterSpacing(0.12f);
+        p.addView(t);
+        View line = new View(this); line.setBackgroundColor(ACCENT);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(dp(90), dp(3));
+        ll.setMargins(0, dp(6), 0, dp(12));
+        p.addView(line, ll);
+        // Horizontal parent: equal-width columns. Vertical parent: full width.
+        if (parent.getOrientation() == LinearLayout.HORIZONTAL)
+            parent.addView(p, new LinearLayout.LayoutParams(0, -2, 1f));
+        else
+            parent.addView(p, new LinearLayout.LayoutParams(-1, -2));
+        return p;
+    }
+
+    void spinnerRow(LinearLayout p, String label, String key, String[] options, String def) {
+        spinnerRow(p, label, key, options, def, null);
+    }
+
+    void spinnerRow(LinearLayout p, String label, String key, String[] options, String def,
+                    Runnable onChange) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        row.addView(tv(label, 15, Color.WHITE, false), new LinearLayout.LayoutParams(0, -2, 1f));
+        Spinner sp = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        String cur = prefs.getString(key, def);
+        int sel = Arrays.asList(options).indexOf(cur);
+        sp.setSelection(sel >= 0 ? sel : 0);
+        // The first callback is the programmatic selection above, not
+        // a user choice: do not write it back as if the user picked it
+        // (that made tier defaults indistinguishable from explicit
+        // choices). A stored value missing from the options (e.g. the
+        // old internal resolution 1.5x) does migrate to options[0].
+        final boolean[] initial = {true};
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> a, View v, int i, long id) {
+                if (initial[0]) {
+                    initial[0] = false;
+                    if (options[i].equals(cur)) return;
+                }
+                prefs.edit().putString(key, options[i]).apply();
+                if (onChange != null) onChange.run();
+            }
+            public void onNothingSelected(AdapterView<?> a) {}
+        });
+        row.addView(sp, new LinearLayout.LayoutParams(dp(230), dp(52)));
+        p.addView(row);
+    }
+
+    void switchRow(LinearLayout p, String label, String key, boolean def) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        row.addView(tv(label, 15, Color.WHITE, false), new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((b, c) -> prefs.edit().putBoolean(key, c).apply());
+        row.addView(sw);
+        p.addView(row);
+    }
+
+    void sliderRow(LinearLayout p, String label, String key, int def, int max, Runnable onChange) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        row.addView(tv(label, 15, Color.WHITE, false), new LinearLayout.LayoutParams(dp(190), -2));
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(max);
+        sb.setProgress(prefs.getInt(key, def));
+        TextView val = tv(sb.getProgress() + "%", 15, Color.WHITE, false);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int prog, boolean user) {
+                val.setText(prog + "%");
+                prefs.edit().putInt(key, prog).apply();
+                if (onChange != null) onChange.run();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        row.addView(sb, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(val, new LinearLayout.LayoutParams(dp(64), -2));
+        p.addView(row);
+    }
+
+    // ---------- Settings: Graphics + Controls ----------
+    void showSettings() {
+        LinearLayout body = openOverlay("Settings");
+        LinearLayout cols = new LinearLayout(this);
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        body.addView(cols);
+        LinearLayout gfx = panel(cols, "GRAPHICS");
+        View gap = new View(this);
+        cols.addView(gap, new LinearLayout.LayoutParams(dp(18), 1));
+        LinearLayout ctl = panel(cols, "CONTROLS");
+
+        GpuProbe.applyTierDefaults(prefs);
+        GpuProbe.Result gpu = GpuProbe.probe();
+        spinnerRow(gfx, "Renderer", "renderer",
+            new String[]{"Auto", "Vulkan", "OpenGL"}, "Auto");
+        spinnerRow(gfx, "Internal resolution", "internal_res",
+            new String[]{"Auto", "0.5x", "1x"},
+            GpuTier.defaultInternalResolution(gpu.tier()));
+        switchRow(gfx, "Fast boot (skip BIOS startup)", "fast_boot", true);
+        spinnerRow(gfx, "EE cycle scale", "ee_cycle_scale",
+            new String[]{"100%", "75%", "50%"}, "100%");
+        switchRow(gfx, "FPS counter", "fps_counter", true);
+        switchRow(gfx, "Mute", "mute", false);
+        TextView perfNote = tv("Every setting above is forwarded to the "
+            + "ARMSX2 core when Play is pressed and applied to its real "
+            + "config before the game boots. Fast boot skips the BIOS "
+            + "startup animation and boots straight into the game (a BIOS "
+            + "file is still used; see BIOS below). EE cycle scale 100% is "
+            + "neutral; 75%/50% underclock the emulated EE, which can help "
+            + "weak phones but may break game timing. Settings are never "
+            + "changed automatically between sessions; Diagnostics records "
+            + "the effective settings of this and the previous Play session.",
+            13, 0xFFBBBBBB, false);
+        perfNote.setPadding(0, dp(12), 0, dp(6));
+        gfx.addView(perfNote);
+        TextView note = tv("Detected GPU: "
+            + (gpu.detected() ? gpu.renderer : "not detected yet")
+            + " (tier " + GpuTier.tierName(gpu.tier()) + "). Renderer Auto lets "
+            + "the ARMSX2 core choose (Vulkan where the driver is healthy, "
+            + "OpenGL otherwise); choose Vulkan or OpenGL manually if one "
+            + "misbehaves on your driver. Internal resolution Auto starts at "
+            + (gpu.tier() == GpuTier.TIER_LOW ? "0.5x on this low-tier GPU" : "1x")
+            + "; 0.5x cuts GPU cost on weak phones. The app is fully "
+            + "offline and asks for no permissions.",
+            13, 0xFFBBBBBB, false);
+        note.setPadding(0, dp(12), 0, dp(6));
+        gfx.addView(note);
+        gfx.addView(tv("Changes apply the next time the game starts.", 12, 0xFF888888, false));
+        File iso = isoFile();
+        Button del = btn("\uD83D\uDDD1  Delete the imported ISO" +
+            (iso.exists() ? " (" + human(iso.length()) + ")" : ""), Color.TRANSPARENT, 0xFFFF6B6B);
+        del.setEnabled(iso.exists());
+        del.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle("Delete the imported ISO?")
+            .setMessage("Your memory card/saves and settings will not be deleted.")
+            .setPositiveButton("Delete", (d, w) -> {
+                isoFile().delete();
+                artworkFile(true, false).delete();
+                artworkFile(false, false).delete();
+                SharedPreferences.Editor ed = prefs.edit()
+                    .remove("iso_sha256").remove("iso_hash").remove("iso_region")
+                    .remove("iso_serial").remove("iso_name")
+                    .remove("iso_serial_detected").remove("iso_serial_check")
+                    .remove("iso_mtime")
+                    .remove("iso_size").remove("prepare_step")
+                    .putString("pipeline_state", ST_NO_ISO);
+                if ("iso".equals(prefs.getString("bg_source", ""))) ed.remove("bg_source");
+                if ("iso".equals(prefs.getString("logo_source", ""))) ed.remove("logo_source");
+                ed.apply();
+                refreshStatus(); applyArtwork(); showSettings();
+            }).setNegativeButton("Cancel", null).show());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(54));
+        dlp.setMargins(0, dp(14), 0, 0);
+        gfx.addView(del, dlp);
+        // BIOS slot (ARMSX2 core requirement): import/delete + status.
+        TextView biosHead = tv("BIOS", 15, Color.WHITE, true);
+        biosHead.setPadding(0, dp(18), 0, dp(4));
+        gfx.addView(biosHead);
+        TextView biosStatus = tv(BiosGuide.settingsStatusLine(
+            biosPresent(), biosName(),
+            biosPresent() ? human(biosFile().length()) : ""),
+            14, biosPresent() ? 0xFF7DFF8A : 0xFFCCCCCC, true);
+        gfx.addView(biosStatus);
+        TextView biosGuide = tv(BiosGuide.GUIDE_TEXT, 13, 0xFFBBBBBB, false);
+        biosGuide.setPadding(0, dp(8), 0, 0);
+        gfx.addView(biosGuide);
+        Button pickBiosBtn = btn(biosPresent() ? "Replace BIOS" : "Import BIOS",
+            0xFF1C1C20, Color.WHITE);
+        pickBiosBtn.setOnClickListener(v -> {
+            biosImportFromPlay = false; pickBios();
+        });
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(-1, dp(50));
+        pbLp.setMargins(0, dp(10), 0, 0); gfx.addView(pickBiosBtn, pbLp);
+        if (biosPresent()) {
+            Button delBios = btn("Delete the imported BIOS",
+                Color.TRANSPARENT, 0xFFFF6B6B);
+            delBios.setOnClickListener(v -> {
+                File f = biosFile();
+                if (f != null) f.delete();
+                prefs.edit().remove("bios_name").remove("bios_path").apply();
+                refreshStatus(); showSettings();
+            });
+            LinearLayout.LayoutParams db2Lp =
+                new LinearLayout.LayoutParams(-1, dp(50));
+            db2Lp.setMargins(0, dp(8), 0, 0); gfx.addView(delBios, db2Lp);
+        }
+
+        // Interactive multi-touch DualShock 2 touch-layout preview.
+        ctl.addView(tv("DualShock 2 touch layout preview \u2014 press the buttons, "
+            + "move both analog sticks (multi-touch):", 13, 0xFFBBBBBB, false));
+        touchPreview = new TouchControlsView(this);
+        touchPreview.setPreviewMode(true);
+        touchPreview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(300)));
+        touchPreview.setBackground(bg(0xFF0A0A0C, 4, 0xFF2A2A2E));
+        ctl.addView(touchPreview);
+        sliderRow(ctl, "Controls opacity", "ctl_opacity", 60, 100,
+            () -> { if (touchPreview != null) touchPreview.invalidate(); });
+        sliderRow(ctl, "Controls size", "ctl_size", 100, 160,
+            () -> { if (touchPreview != null) touchPreview.invalidate(); });
+        TextView cnote = tv("Full DualShock 2 layout: D-pad and left analog stick on the "
+            + "left, Triangle/Circle/Cross/Square and the right analog stick on the right, "
+            + "L2/L1 and R1/R2 triggers at the top, Select/Start in the middle. "
+            + "Tekken mapping: Square = LP (left punch), Triangle = RP (right punch), "
+            + "Cross = LK (left kick), Circle = RK (right kick). "
+            + "Double-tap an analog stick knob and keep it held for L3/R3. "
+            + "Sticks have a small deadzone and return to the centre when released.",
+            13, 0xFFBBBBBB, false);
+        cnote.setPadding(0, dp(12), 0, 0);
+        ctl.addView(cnote);
+
+        // Appearance: artwork from the user's ISO/copy, never bundled.
+        TextView ahead = tv("APPEARANCE", 15, Color.WHITE, true);
+        ahead.setPadding(0, dp(20), 0, dp(4));
+        ctl.addView(ahead);
+        ctl.addView(tv("Background: " + artworkSourceLabel(true)
+            + " \u00B7 Logo: " + artworkSourceLabel(false)
+            + ". Official artwork is only taken from your own ISO copy at import time "
+            + "(if its format is readable) or from an image you choose; the APK does not "
+            + "bundle Bandai Namco logos/covers.", 13, 0xFFBBBBBB, false));
+        Button pickBg = btn("Choose background image", 0xFF1C1C20, Color.WHITE);
+        pickBg.setOnClickListener(v -> pickArtwork(true));
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(-1, dp(50));
+        abLp.setMargins(0, dp(10), 0, 0); ctl.addView(pickBg, abLp);
+        Button pickLogo = btn("Choose logo image", 0xFF1C1C20, Color.WHITE);
+        pickLogo.setOnClickListener(v -> pickArtwork(false));
+        LinearLayout.LayoutParams alLp = new LinearLayout.LayoutParams(-1, dp(50));
+        alLp.setMargins(0, dp(8), 0, 0); ctl.addView(pickLogo, alLp);
+        Button resetArt = btn("Reset artwork to generic", Color.TRANSPARENT, 0xFFFF6B6B);
+        resetArt.setOnClickListener(v -> {
+            artworkFile(true, true).delete(); artworkFile(true, false).delete();
+            artworkFile(false, true).delete(); artworkFile(false, false).delete();
+            prefs.edit().remove("bg_source").remove("logo_source").apply();
+            applyArtwork(); showSettings();
+        });
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(-1, dp(50));
+        arLp.setMargins(0, dp(8), 0, 0); ctl.addView(resetArt, arLp);
+        TextView about = tv("Created by Satirr Dev \u00B7 YouTube: Satirr Dev (@tirrdev). "
+            + "Original launcher code; official artwork comes from your ISO/copy, not bundled.",
+            13, 0xFFBBBBBB, false);
+        about.setPadding(0, dp(16), 0, dp(4));
+        ctl.addView(about);
+        Button ytBtn = btn("\u25B6  YouTube Satirr Dev", ACCENT, Color.WHITE);
+        ytBtn.setOnClickListener(v -> openYouTube());
+        LinearLayout.LayoutParams ytLp = new LinearLayout.LayoutParams(-1, dp(50));
+        ytLp.setMargins(0, dp(8), 0, 0); ctl.addView(ytBtn, ytLp);
+
+        // Diagnostics: read-only shell/core status + core report.
+        View diagGap = new View(this);
+        body.addView(diagGap, new LinearLayout.LayoutParams(-1, dp(18)));
+        LinearLayout diag = panel(body, "DIAGNOSTICS");
+        diagnosticsView = tv(diagnosticsText(), 13, 0xFFDDDDDD, false);
+        diagnosticsView.setTypeface(Typeface.MONOSPACE);
+        diag.addView(diagnosticsView);
+        LinearLayout diagBtns = new LinearLayout(this);
+        diagBtns.setOrientation(LinearLayout.HORIZONTAL);
+        Button refreshDiag = btn("Refresh diagnostics", 0xFF1C1C20, Color.WHITE);
+        refreshDiag.setOnClickListener(v -> diagnosticsView.setText(diagnosticsText()));
+        diagBtns.addView(refreshDiag, new LinearLayout.LayoutParams(dp(280), dp(50)));
+        Button copyLog = btn("COPY LOG", 0xFF1C1C20, Color.WHITE);
+        copyLog.setOnClickListener(v -> copyLogToClipboard());
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(dp(180), dp(50));
+        clLp.setMargins(dp(12), 0, 0, 0);
+        diagBtns.addView(copyLog, clLp);
+        Button saveLog = btn("SAVE LOG", ACCENT, Color.WHITE);
+        saveLog.setOnClickListener(v -> saveLogToDocument());
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(dp(180), dp(50));
+        slLp.setMargins(dp(12), 0, 0, 0);
+        diagBtns.addView(saveLog, slLp);
+        LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(-2, -2);
+        dbLp.setMargins(0, dp(12), 0, 0);
+        diag.addView(diagBtns, dbLp);
+
+        // About / license (English). The shell is original code; the
+        // emulation core is ARMSX2, based on PCSX2. License texts for
+        // the core must ship with the core build; this panel does not
+        // claim a core is installed before it is proven packaged.
+        View aboutGap = new View(this);
+        body.addView(aboutGap, new LinearLayout.LayoutParams(-1, dp(18)));
+        LinearLayout aboutPanel = panel(body, "ABOUT");
+        aboutPanel.addView(tv("Tekken 5 Native v" + VERSION + " \u00B7 Created by "
+            + "Satirr Dev \u00B7 YouTube: Satirr Dev (@tirrdev).\n\n"
+            + "This app is our launcher (home screen, DualShock 2 touch "
+            + "controls, Settings and Diagnostics) with the ARMSX2 "
+            + "emulation core behind it. ARMSX2 is based on PCSX2, the "
+            + "PlayStation 2 emulator. ARMSX2/PCSX2 are free software "
+            + "distributed under the GNU General Public License (GPL) "
+            + "version 3; the complete corresponding source is the public "
+            + "repository github.com/satirrdev/tekken5-native, and license "
+            + "texts ship inside the APK (assets/licenses). "
+            + (coreInstalled()
+                ? "The ARMSX2 core library (libemucore.so) is installed "
+                    + "in this build and runs in its own process behind "
+                    + "this launcher."
+                : "The ARMSX2 core library is missing from this APK.")
+            + "\n\nNo game data and no Sony BIOS are bundled. Import the "
+            + "Tekken 5 ISO from your own copy. For the BIOS, import a "
+            + "dump from your own console for the reliable option (it "
+            + "always takes priority), or use the built-in OpenPS2BIOS "
+            + "0.8, an experimental MIT-licensed replacement BIOS by "
+            + "Tamariba Devs with no Sony firmware. "
+            + BiosGuide.WHY_NO_SKIP + " "
+            + "PlayStation, PS2 and Tekken are trademarks of their "
+            + "respective owners; this is an unofficial fan project and "
+            + "is not affiliated with Sony or Bandai Namco. The app "
+            + "works fully offline and asks for no permissions.",
+            13, 0xFFDDDDDD, false));
+    }
+
+    /**
+     * Multi-line English diagnostics shown in Settings (read-only).
+     * Honest by construction: the launcher process does not load the
+     * core, so it reports what it can actually see - core library
+     * presence, ISO/BIOS state, the effective settings forwarded at
+     * Play, the wall-clock session record, thermal status, and the
+     * tail of the core's own log file (logs/emulog.txt in the core
+     * data folder) verbatim. No frame counts or fps are invented
+     * here; the in-game FPS counter is the core's native OSD.
+     */
+    String diagnosticsText() {
+        ensureSerialDetected();
+        StringBuilder s = new StringBuilder();
+        s.append("TEKKEN 5 NATIVE v").append(VERSION)
+         .append(" - LAUNCHER + ARMSX2 CORE\n");
+        s.append("Core status: ").append(Armsx2Core.statusText(this)).append('\n');
+        s.append("Entry point: our launcher (id.satirr.tekken5native.MainActivity); ")
+         .append("core runs in the :core process, shell mode\n");
+        GpuProbe.Result gpu = GpuProbe.probe();
+        s.append("GPU (launcher probe): ")
+            .append(gpu.detected() ? gpu.renderer : "not detected yet")
+            .append(" (family ").append(GpuTier.family(gpu.renderer, gpu.vendor))
+            .append(", tier ").append(GpuTier.tierName(gpu.tier()))
+            .append(gpu.version.isEmpty() ? "" : ", " + gpu.version)
+            .append(")\n");
+        s.append("BIOS: ").append(BiosGuide.diagnosticsLine(
+            biosPresent(), biosName(),
+            biosPresent() ? human(biosFile().length()) : ""))
+            .append('\n');
+        if (isoPresent()) {
+            s.append("ISO: ").append(prefs.getString("iso_name", "tekken5.iso"))
+                .append(" \u00B7 ").append(human(isoFile().length()))
+                .append(" \u00B7 region ").append(isoRegion())
+                .append(" (").append(isoSerial()).append(", boot ELF ")
+                .append(IsoDisc.bootFileOf(isoRegion())).append(") ")
+                .append(serialSourceText())
+                .append("\nISO cache key: ").append(isoCacheKey()).append('\n');
+        } else {
+            s.append("ISO: not imported yet\n");
+        }
+        s.append("\nSETTINGS FORWARDED TO THE CORE AT PLAY\n");
+        s.append(settingsSnapshot()).append('\n');
+        appendSessionSection(s);
+        s.append("\nCORE LOG (logs/emulog.txt, tail, verbatim)\n");
+        s.append(coreLogTail());
+        return s.toString();
+    }
+
+    /**
+     * Play-session record: persistent session counter, effective
+     * settings of this vs the previous session, thermal status
+     * (PowerManager, no permission), and wall-clock duration. Guest
+     * frame counts are inside the core process and are not reported
+     * to the launcher, so no fps average is claimed here.
+     */
+    void appendSessionSection(StringBuilder s) {
+        s.append("\nPLAY SESSION\n");
+        int session = prefs.getInt("perf_session_number", 0);
+        if (session <= 0) {
+            s.append("No Play session recorded yet (counter starts at "
+                + "the next Play)\n");
+            return;
+        }
+        s.append("Session #").append(session)
+         .append(" (persistent counter, survives app restart)\n");
+        String snapshot = prefs.getString("perf_session_settings", "");
+        s.append("Session settings (effective at Play): ")
+         .append(snapshot.isEmpty() ? "not recorded" : snapshot)
+         .append('\n');
+        String prevSnapshot = prefs.getString("perf_prev_settings", "");
+        if (!prevSnapshot.isEmpty()) {
+            s.append("Previous session settings: ").append(prevSnapshot)
+             .append('\n');
+            String changes = PerfStats.settingsChanges(prevSnapshot, snapshot);
+            s.append("Settings changed since previous session: ")
+             .append(changes.isEmpty()
+                 ? "none (snapshots identical or not recorded)"
+                 : changes)
+             .append('\n');
+        }
+        long startElapsed = prefs.getLong("perf_session_start_elapsed_ms", 0);
+        long endElapsed = prefs.getLong("perf_session_end_elapsed_ms", 0);
+        if (startElapsed > 0) {
+            boolean running = endElapsed == 0;
+            long elapsedMs = (running
+                ? SystemClock.elapsedRealtime() : endElapsed) - startElapsed;
+            s.append("Session duration (wall-clock): ")
+             .append(elapsedMs >= 0
+                 ? PerfStats.formatDuration(elapsedMs) : "unknown")
+             .append(running ? " since Play was pressed (game still running)\n"
+                 : " in the last Play session\n");
+        }
+        s.append("Thermal status: now ")
+         .append(ThermalStatus.describe(this))
+         .append(", at session start ")
+         .append(thermalText(prefs.getInt("perf_session_thermal_start", -1)))
+         .append(", at session end ")
+         .append(thermalText(prefs.getInt("perf_session_thermal_end", -1)))
+         .append(" (Android PowerManager, no permission)\n");
+        String seeded = prefs.getString("gpu_defaults_seeded", "");
+        if (!seeded.isEmpty())
+            s.append("Tier defaults seeded (absent keys only, stored "
+                + "values are never overwritten): ").append(seeded)
+             .append('\n');
+    }
+
+    static String thermalText(int status) {
+        return status < 0 ? "not available"
+            : PerfStats.thermalLabel(status) + " (" + status + ")";
+    }
+
+    /**
+     * Tail of the core's log (externalFilesDir/logs/emulog.txt),
+     * verbatim, capped so COPY LOG stays a sane size. The core
+     * truncates this file when a game boots, so it is the last
+     * session's log.
+     */
+    String coreLogTail() {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return "Core data folder unavailable.\n";
+            File log = new File(new File(ext, "logs"), "emulog.txt");
+            if (!log.isFile() || log.length() == 0)
+                return "No core log yet (the core writes logs/emulog.txt "
+                    + "when a game boots).\n";
+            long len = log.length();
+            int cap = 24 * 1024;
+            byte[] data;
+            try (RandomAccessFile raf = new RandomAccessFile(log, "r")) {
+                long from = Math.max(0, len - cap);
+                raf.seek(from);
+                data = new byte[(int) (len - from)];
+                raf.readFully(data);
+            }
+            String text = new String(data, "UTF-8");
+            if (len > cap) {
+                int nl = text.indexOf('\n');
+                text = "[... earlier log lines omitted ...]\n"
+                    + (nl >= 0 ? text.substring(nl + 1) : text);
+            }
+            return text.endsWith("\n") ? text : text + "\n";
+        } catch (Exception e) {
+            return "Could not read the core log: " + e.getMessage() + "\n";
+        }
+    }
+
+    // ---------- Diagnostics log export (COPY LOG / SAVE LOG) ----------
+
+    /** Full exportable log: version/region/time header + diagnostics text. */
+    String buildLogText() {
+        ensureSerialDetected();
+        String when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US)
+            .format(new Date());
+        return "Tekken 5 Native diagnostics log\n"
+            + "App version: " + VERSION + "\n"
+            + "Region: " + (isoPresent()
+                ? isoRegion() + " (" + isoSerial() + ")"
+                : "no ISO imported") + "\n"
+            + "Time: " + when + "\n"
+            + "----------------------------------------\n"
+            + diagnosticsText();
+    }
+
+    void copyLogToClipboard() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                "Tekken 5 Native log", buildLogText()));
+            Toast.makeText(this, "Log copied to clipboard", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not copy log: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** SAVE LOG via SAF (ACTION_CREATE_DOCUMENT, text/plain, no permission). */
+    void saveLogToDocument() {
+        pendingLogText = buildLogText();
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+            .format(new Date());
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TITLE,
+            "tekken5-native-log-v" + VERSION + "-" + stamp + ".txt");
+        try {
+            startActivityForResult(i, REQ_LOG);
+        } catch (Exception e) {
+            pendingLogText = null;
+            Toast.makeText(this, "No app available to save the log file",
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void writeLogTo(Uri uri) {
+        String text = pendingLogText != null ? pendingLogText : buildLogText();
+        try (OutputStream out = new BufferedOutputStream(
+                getContentResolver().openOutputStream(uri))) {
+            out.write(text.getBytes("UTF-8"));
+            Toast.makeText(this, "Log saved", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not save log: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---------- Saves / memory card ----------
+    /** The core's memory-card folder (externalFilesDir/memcards). */
+    File coreMemcardsDir() {
+        File ext = getExternalFilesDir(null);
+        return new File(ext != null ? ext : getFilesDir(), "memcards");
+    }
+
+    void showSaves() {
+        LinearLayout body = openOverlay("Saves");
+        LinearLayout p = panel(body, "MEMORY CARDS");
+        File dir = coreMemcardsDir();
+        File[] files = dir.listFiles();
+        java.util.List<File> cards = new java.util.ArrayList<>();
+        if (files != null)
+            for (File f : files) if (f.isFile()) cards.add(f);
+        if (cards.isEmpty()) {
+            p.addView(tv("No memory card yet. The core creates and formats "
+                + "its memory card automatically the first time the game "
+                + "runs; it will appear here after that.", 15, 0xFFCCCCCC, false));
+        } else {
+            cards.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (File f : cards) {
+                String when = new SimpleDateFormat("d MMM yyyy HH:mm", Locale.US)
+                    .format(new Date(f.lastModified()));
+                TextView t = tv(f.getName() + "   \u00B7   " + human(f.length())
+                    + "   \u00B7   modified " + when, 15, Color.WHITE, false);
+                t.setPadding(0, dp(8), 0, dp(8));
+                p.addView(t);
+            }
+        }
+        TextView note = tv("Memory cards are managed by the ARMSX2 core in "
+            + "its memcards folder and are never deleted when the ISO is "
+            + "deleted.", 13, 0xFFBBBBBB, false);
+        note.setPadding(0, dp(12), 0, 0);
+        p.addView(note);
+    }
+
+    // ---------- Cheats (replaces the PES6 Patches menu) ----------
+    void showCheats() {
+        LinearLayout body = openOverlay("Cheats");
+        LinearLayout p = panel(body, "CHEATS");
+        switchRow(p, "Unlock all characters", "cheat_unlock_all", false);
+        switchRow(p, "Infinite health (Player 1)", "cheat_inf_health", false);
+        switchRow(p, "Infinite time", "cheat_inf_time", false);
+        switchRow(p, "Unlock all stages", "cheat_unlock_stages", false);
+        TextView note = tv("Cheat choices are saved here, but they are "
+            + "not applied to the game yet in v" + VERSION + " (no cheat "
+            + "codes are wired into the core). They have no effect for now.",
+            13, 0xFFBBBBBB, false);
+        note.setPadding(0, dp(12), 0, 0);
+        p.addView(note);
+    }
+
+    // ---------- Launcher artwork (from the user's copy, not bundled) ----------
+    File artworkDir() { File f = new File(getFilesDir(), "artwork"); f.mkdirs(); return f; }
+    File artworkFile(boolean bg, boolean manual) {
+        return new File(artworkDir(), (bg ? "bg" : "logo") + (manual ? "_manual" : "_iso") + ".img");
+    }
+    String artworkSourceLabel(boolean bg) {
+        String src = prefs.getString(bg ? "bg_source" : "logo_source", "generic");
+        if ("manual".equals(src) && artworkFile(bg, true).exists()) return "your chosen image";
+        if ("iso".equals(src) && artworkFile(bg, false).exists()) return "from your ISO";
+        return "generic";
+    }
+    void applyArtwork() {
+        if (coverView == null) return;
+        Bitmap bgBmp = loadArtwork(true);
+        if (bgBmp != null) coverView.setImageBitmap(bgBmp);
+        else coverView.setImageResource(R.drawable.tekken5_cover);
+        Bitmap logoBmp = loadArtwork(false);
+        if (logoBmp != null) {
+            logoImage.setImageBitmap(logoBmp);
+            logoImage.setVisibility(View.VISIBLE);
+            logoText.setVisibility(View.GONE);
+        } else {
+            logoImage.setVisibility(View.GONE);
+            logoText.setVisibility(View.VISIBLE);
+        }
+    }
+    Bitmap loadArtwork(boolean bg) {
+        String src = prefs.getString(bg ? "bg_source" : "logo_source", "generic");
+        File f = "manual".equals(src) ? artworkFile(bg, true)
+               : "iso".equals(src) ? artworkFile(bg, false) : null;
+        if (f == null || !f.exists()) return null;
+        try { return BitmapFactory.decodeFile(f.getAbsolutePath()); }
+        catch (Exception e) { return null; }
+    }
+
+    /**
+     * Try to take artwork from the user's newly imported ISO: PNG/JPEG files in
+     * the ISO9660 root whose names suggest a background/cover or logo/icon.
+     * PS2 discs usually carry no cover PNG, so an empty result is expected and
+     * the generic artwork stays in use. The user's manual choice is not
+     * overwritten.
+     */
+    String extractIsoArtwork(File iso) {
+        try {
+            Map<String, long[]> root = IsoDisc.listRoot(iso);
+            if (root == null) return "\nArtwork in the ISO could not be read; generic artwork stays in use.";
+            byte[] bgData = null, logoData = null;
+            for (Map.Entry<String, long[]> e : root.entrySet()) {
+                String name = e.getKey();
+                long size = e.getValue()[1];
+                if (size <= 0 || size > 16L * 1024 * 1024) continue;
+                if (!name.endsWith(".PNG") && !name.endsWith(".JPG") && !name.endsWith(".JPEG"))
+                    continue;
+                boolean isBg = name.contains("PIC") || name.contains("COVER")
+                    || name.contains("BACKGROUND") || name.contains("BG");
+                boolean isLogo = name.contains("ICON") || name.contains("LOGO");
+                if (!isBg && !isLogo) continue;
+                byte[] data = IsoDisc.readAt(iso, e.getValue()[0] * 2048L, (int) size);
+                if (data == null || !isImage(data)) continue;
+                if (isBg && bgData == null) bgData = data;
+                if (isLogo && logoData == null) logoData = data;
+            }
+            SharedPreferences.Editor ed = prefs.edit();
+            boolean gotBg = false, gotLogo = false;
+            if (bgData != null) {
+                writeBytes(artworkFile(true, false), bgData); gotBg = true;
+                if (!"manual".equals(prefs.getString("bg_source", "generic")))
+                    ed.putString("bg_source", "iso");
+            }
+            if (logoData != null) {
+                writeBytes(artworkFile(false, false), logoData); gotLogo = true;
+                if (!"manual".equals(prefs.getString("logo_source", "generic")))
+                    ed.putString("logo_source", "iso");
+            }
+            ed.apply();
+            if (gotBg || gotLogo)
+                return "\nArtwork from your ISO is now used as the launcher "
+                    + (gotBg && gotLogo ? "background + logo" : gotBg ? "background" : "logo")
+                    + " (you can change/reset it in Settings).";
+            return "\nThis ISO contains no readable PNG/JPEG artwork in the disc root; "
+                + "generic artwork stays in use (you can set an image manually in Settings).";
+        } catch (Exception e) {
+            return "\nArtwork could not be extracted from the ISO (" + e.getMessage() + "); generic artwork stays in use.";
+        }
+    }
+    static boolean isImage(byte[] d) {
+        boolean png = d.length > 8 && (d[0] & 0xFF) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G';
+        boolean jpg = d.length > 3 && (d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8;
+        return png || jpg;
+    }
+    static void writeBytes(File f, byte[] data) throws IOException {
+        try (OutputStream out = new BufferedOutputStream(new FileOutputStream(f))) { out.write(data); }
+    }
+    void pickArtwork(boolean bg) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        startActivityForResult(i, bg ? REQ_BG : REQ_LOGO);
+    }
+    void importArtwork(Uri uri, boolean bg) {
+        new Thread(() -> {
+            try {
+                File dest = artworkFile(bg, true);
+                long total = 0;
+                try (InputStream in = new BufferedInputStream(getContentResolver().openInputStream(uri));
+                     OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+                    byte[] buf = new byte[1 << 16]; int n;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > 20L * 1024 * 1024) throw new IOException("Image is larger than 20 MB.");
+                        out.write(buf, 0, n);
+                    }
+                }
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(dest.getAbsolutePath(), o);
+                if (o.outWidth <= 0 || o.outHeight <= 0) {
+                    dest.delete();
+                    ui.post(() -> alert("Image rejected", "That file is not a readable image."));
+                    return;
+                }
+                prefs.edit().putString(bg ? "bg_source" : "logo_source", "manual").apply();
+                ui.post(() -> { applyArtwork(); showSettings(); });
+            } catch (Exception e) {
+                ui.post(() -> alert("Could not set image", String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+
+    /** Simple progress dialog (ProgressDialog is deprecated), PES6 pattern. */
+    static class ProgressDialogShim {
+        final AlertDialog dialog; final ProgressBar bar; final TextView label;
+        ProgressDialogShim(Activity a, String title) {
+            LinearLayout l = new LinearLayout(a);
+            l.setOrientation(LinearLayout.VERTICAL);
+            l.setPadding(48, 32, 48, 32);
+            label = new TextView(a); label.setText("0%");
+            bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            l.addView(label); l.addView(bar);
+            dialog = new AlertDialog.Builder(a).setTitle(title).setView(l)
+                    .setCancelable(false).create();
+            dialog.show();
+        }
+        void update(int pct, String text) {
+            if (pct >= 0) { bar.setIndeterminate(false); bar.setProgress(pct); }
+            else bar.setIndeterminate(true);
+            label.setText((pct >= 0 ? pct + "%  " : "") + text);
+        }
+        void dismiss() { dialog.dismiss(); }
+    }
+}
