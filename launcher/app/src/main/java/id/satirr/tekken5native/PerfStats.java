@@ -29,33 +29,68 @@ public final class PerfStats {
     private PerfStats() {}
 
     // ----- Settings values (prefs strings <-> native codes) -----
-    // Frame skip pref "frame_skip": Off (default) / Auto / 1 / 2.
+    // Frame skipping pref "frame_skip" (v0.10, real core setting
+    // FrameLimitSettings.frameSkip -> NativeApp.setFrameSkip):
+    // "Off" / "1".."5", default "1" (present 1 of every 2 frames).
+    // The old seeded "Auto" value (pre-v0.10 tier seeding, never a
+    // user choice in Settings) maps to the new default 1.
     // Performance mode pref "performance_mode": Balanced (default) / Fast.
-    // The codes are the Armsx2Core.FRAME_SKIP_* / PERF_* JNI codes.
 
-    public static int frameSkipCode(String pref) {
-        if ("Auto".equals(pref)) return Armsx2Core.FRAME_SKIP_AUTO;
-        if ("1".equals(pref)) return Armsx2Core.FRAME_SKIP_1;
-        if ("2".equals(pref)) return Armsx2Core.FRAME_SKIP_2;
-        return Armsx2Core.FRAME_SKIP_OFF; // "Off" and anything unknown
+    /** Core frame-skip value 0..5 for a pref string. */
+    public static int frameSkipValue(String pref) {
+        if (pref == null) return 1;
+        switch (pref.trim()) {
+            case "Off": case "0": return 0;
+            case "1": return 1;
+            case "2": return 2;
+            case "3": return 3;
+            case "4": return 4;
+            case "5": return 5;
+            default: return 1; // "Auto" (old seed) and anything unknown
+        }
     }
 
     public static String frameSkipLabel(String pref) {
-        switch (frameSkipCode(pref)) {
-            case Armsx2Core.FRAME_SKIP_AUTO: return "Auto";
-            case Armsx2Core.FRAME_SKIP_1: return "1";
-            case Armsx2Core.FRAME_SKIP_2: return "2";
-            default: return "Off";
+        int v = frameSkipValue(pref);
+        return v == 0 ? "Off" : String.valueOf(v);
+    }
+
+    /** Legacy code kept for old Diagnostics snapshots. */
+    public static int frameSkipCode(String pref) {
+        switch (frameSkipValue(pref)) {
+            case 0: return Armsx2Core.FRAME_SKIP_OFF;
+            case 1: return Armsx2Core.FRAME_SKIP_1;
+            default: return Armsx2Core.FRAME_SKIP_2;
         }
     }
 
     /** Shell value for the frame-skip setting. */
     public static String frameSkipJson(String pref) {
-        switch (frameSkipCode(pref)) {
-            case Armsx2Core.FRAME_SKIP_AUTO: return "auto";
-            case Armsx2Core.FRAME_SKIP_1: return "1";
-            case Armsx2Core.FRAME_SKIP_2: return "2";
-            default: return "off";
+        int v = frameSkipValue(pref);
+        return v == 0 ? "off" : String.valueOf(v);
+    }
+
+    // Aspect ratio pref "aspect_ratio" (v0.10): labels below map to
+    // OutputSettings.aspectRatio codes (0 Stretch, 1 Auto, 2 4:3,
+    // 3 16:9). Default Stretch (Fill Screen).
+    public static final String ASPECT_STRETCH = "Stretch (Fill Screen)";
+    public static final String ASPECT_16_9 = "16:9";
+    public static final String ASPECT_4_3 = "4:3";
+    public static final String ASPECT_AUTO = "Auto";
+
+    public static int aspectRatioCode(String pref) {
+        if (ASPECT_16_9.equals(pref)) return 3;
+        if (ASPECT_4_3.equals(pref)) return 2;
+        if (ASPECT_AUTO.equals(pref)) return 1;
+        return 0; // Stretch (default) and anything unknown
+    }
+
+    public static String aspectRatioLabel(String pref) {
+        switch (aspectRatioCode(pref)) {
+            case 3: return ASPECT_16_9;
+            case 2: return ASPECT_4_3;
+            case 1: return ASPECT_AUTO;
+            default: return ASPECT_STRETCH;
         }
     }
 
@@ -102,40 +137,59 @@ public final class PerfStats {
         }
     }
 
-    // Internal resolution pref "internal_res": Auto (default; adaptive
-    // 0.5x/1x by GPU tier + guest fps) / 0.5x / 1x. The old
-    // 1.25x/1.5x/2x values were never implemented natively; they now
-    // map to Auto instead of pretending to upscale.
+    // Internal resolution / upscale pref "internal_res" (v0.10):
+    // "0.25x" .. "8x", default "1x", forwarded as the core's
+    // OutputSettings.upscaleFloat. The old "Auto" value (pre-v0.10
+    // default/seed) maps to the new default 1x; explicit old
+    // 0.5x/1x choices keep their value. Anything unparseable also
+    // falls back to 1x instead of silently becoming Auto.
+    public static final float DEFAULT_UPSCALE = 1.0f;
+    public static final String[] UPSCALE_OPTIONS = {
+        "0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x",
+        "2.5x", "3x", "4x", "5x", "6x", "7x", "8x",
+    };
+
+    /** Core upscale multiplier for a pref string, clamped 0.25..8. */
+    public static float upscaleValue(String pref) {
+        if (pref != null) {
+            String s = pref.trim().toLowerCase(Locale.US);
+            if (s.endsWith("x")) s = s.substring(0, s.length() - 1);
+            try {
+                float v = Float.parseFloat(s);
+                if (v > 0) return Math.max(0.25f, Math.min(8.0f, v));
+            } catch (NumberFormatException ignored) {}
+        }
+        return DEFAULT_UPSCALE;
+    }
+
+    /** Canonical "1x" label for a pref string. */
+    public static String upscaleLabel(String pref) {
+        float v = upscaleValue(pref);
+        String s = String.format(Locale.US, "%.2f", v);
+        while (s.contains(".") && (s.endsWith("0") || s.endsWith(".")))
+            s = s.substring(0, s.length() - 1);
+        return s + "x";
+    }
+
     public static int internalResolutionCode(String pref) {
-        if ("0.5x".equals(pref)) return Armsx2Core.INTERNAL_HALF;
-        if ("1x".equals(pref)) return Armsx2Core.INTERNAL_FULL;
+        float v = upscaleValue(pref);
+        if (v == 0.5f) return Armsx2Core.INTERNAL_HALF;
+        if (v == 1.0f) return Armsx2Core.INTERNAL_FULL;
         return Armsx2Core.INTERNAL_AUTO;
     }
 
     public static String internalResolutionLabel(String pref) {
-        switch (internalResolutionCode(pref)) {
-            case Armsx2Core.INTERNAL_HALF: return "0.5x";
-            case Armsx2Core.INTERNAL_FULL: return "1x";
-            default: return "Auto";
-        }
+        return upscaleLabel(pref);
     }
 
     /** Shell value for the internal-resolution setting. */
     public static String internalResolutionJson(String pref) {
-        switch (internalResolutionCode(pref)) {
-            case Armsx2Core.INTERNAL_HALF: return "0.5x";
-            case Armsx2Core.INTERNAL_FULL: return "1x";
-            default: return "auto";
-        }
+        return upscaleLabel(pref);
     }
 
-    /** Legacy internalResPermille companion value (0 = Auto). */
+    /** Legacy internalResPermille companion value. */
     public static int internalResolutionPermille(String pref) {
-        switch (internalResolutionCode(pref)) {
-            case Armsx2Core.INTERNAL_HALF: return 500;
-            case Armsx2Core.INTERNAL_FULL: return 1000;
-            default: return 0;
-        }
+        return Math.round(upscaleValue(pref) * 1000f);
     }
 
     // EE cycle scale pref "ee_cycle_scale" (stage 8): 100% (default,

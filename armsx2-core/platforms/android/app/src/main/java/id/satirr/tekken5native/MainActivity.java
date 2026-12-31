@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.9 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.10 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -48,8 +48,9 @@ import com.armsx2.R;
  * the app is fully offline.
  */
 public class MainActivity extends Activity {
-    static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46;
-    static final String VERSION = "0.9";
+    static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
+        REQ_STARTUP_VIDEO = 47;
+    static final String VERSION = "0.10";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -73,6 +74,7 @@ public class MainActivity extends Activity {
     TouchControlsView touchPreview;
     TextView diagnosticsView;
     String pendingLogText; // captured at SAVE LOG tap, written in onActivityResult
+    File pendingIso, pendingBios; // prepared at Play, used after the startup video
     final Handler ui = new Handler(Looper.getMainLooper());
 
     File gameDir() { File f = new File(getFilesDir(), "game"); f.mkdirs(); return f; }
@@ -127,7 +129,44 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        migrateV010Defaults();
         buildHome();
+    }
+
+    /**
+     * v0.10 one-time defaults migration (flagged, runs once): the
+     * user's own settings become the defaults — renderer Vulkan,
+     * upscale 1x, EE cycle scale 50% (EECycleRate -3), frame
+     * skipping 1, aspect Stretch. Only absent keys or the exact old
+     * defaults ("Auto"/"Auto"/"100%", plus the old seeded frame_skip
+     * "Auto") are overwritten; any other stored value is an explicit
+     * user choice and is left alone. Limitation: an explicit old
+     * choice that happens to equal an old default (e.g. the user
+     * deliberately picked renderer Auto in v0.9) cannot be told
+     * apart from the default and is migrated too; it can be changed
+     * back in Settings and then stays.
+     */
+    void migrateV010Defaults() {
+        if (prefs.getBoolean("v010_defaults_migrated", false)) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        String renderer = prefs.getString("renderer", null);
+        if (renderer == null || "Auto".equals(renderer))
+            ed.putString("renderer", "Vulkan");
+        String internalRes = prefs.getString("internal_res", null);
+        if (internalRes == null || "Auto".equals(internalRes))
+            ed.putString("internal_res", "1x");
+        String eeScale = prefs.getString("ee_cycle_scale", null);
+        if (eeScale == null || "100%".equals(eeScale))
+            ed.putString("ee_cycle_scale", "50%");
+        String frameSkip = prefs.getString("frame_skip", null);
+        if (frameSkip == null || "Auto".equals(frameSkip))
+            ed.putString("frame_skip", "1");
+        if (!prefs.contains("aspect_ratio"))
+            ed.putString("aspect_ratio", PerfStats.ASPECT_STRETCH);
+        if (!prefs.contains("startup_video"))
+            ed.putBoolean("startup_video", true);
+        ed.putBoolean("v010_defaults_migrated", true);
+        ed.apply();
     }
 
     void buildHome() {
@@ -425,7 +464,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 File bios = prepareCoreBios();
-                ui.post(() -> launchCore(iso, bios));
+                ui.post(() -> maybeShowStartupVideo(iso, bios));
             } catch (Exception e) {
                 ui.post(() -> alert("Could not prepare the BIOS",
                     String.valueOf(e.getMessage())));
@@ -485,14 +524,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Startup video (v0.10): when enabled (default), play
+     * assets/startup.mp4 fullscreen after Play and before the core
+     * starts; finishing/skipping goes straight into the game, Back
+     * aborts Play. Serial on purpose — the core only starts after
+     * the video activity returns, so boot cannot race the video.
+     */
+    void maybeShowStartupVideo(File iso, File bios) {
+        if (!prefs.getBoolean("startup_video", true)) {
+            launchCore(iso, bios);
+            return;
+        }
+        pendingIso = iso;
+        pendingBios = bios;
+        Intent i = new Intent(this, StartupVideoActivity.class);
+        startActivityForResult(i, REQ_STARTUP_VIDEO);
+    }
+
     /** Effective Settings snapshot text (Diagnostics session record). */
     String settingsSnapshot() {
-        return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Auto"))
+        return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Vulkan"))
             + " \u00B7 Internal resolution "
-            + PerfStats.internalResolutionLabel(prefs.getString("internal_res", "Auto"))
+            + PerfStats.internalResolutionLabel(prefs.getString("internal_res", "1x"))
+            + " \u00B7 Frame skipping "
+            + PerfStats.frameSkipLabel(prefs.getString("frame_skip", "1"))
+            + " \u00B7 Aspect ratio "
+            + PerfStats.aspectRatioLabel(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH))
             + " \u00B7 Fast boot " + (prefs.getBoolean("fast_boot", true) ? "on" : "off")
             + " \u00B7 EE cycle scale "
-            + PerfStats.eeCycleScaleLabel(prefs.getString("ee_cycle_scale", "100%"))
+            + PerfStats.eeCycleScaleLabel(prefs.getString("ee_cycle_scale", "50%"))
+            + " \u00B7 Startup video " + (prefs.getBoolean("startup_video", true) ? "on" : "off")
             + " \u00B7 FPS counter " + (prefs.getBoolean("fps_counter", true) ? "on" : "off")
             + " \u00B7 Mute " + (prefs.getBoolean("mute", false) ? "on" : "off")
             + " \u00B7 BIOS " + prefs.getString("bios_source", "openps2bios");
@@ -526,33 +588,37 @@ public class MainActivity extends Activity {
         i.putExtra(ShellContract.EXTRA_EE_CYCLE_RATE, coreEeCycleRateValue());
         i.putExtra(ShellContract.EXTRA_FPS_COUNTER, prefs.getBoolean("fps_counter", true));
         i.putExtra(ShellContract.EXTRA_MUTED, prefs.getBoolean("mute", false));
+        i.putExtra(ShellContract.EXTRA_FRAME_SKIP,
+            PerfStats.frameSkipValue(prefs.getString("frame_skip", "1")));
+        i.putExtra(ShellContract.EXTRA_ASPECT_RATIO,
+            PerfStats.aspectRatioCode(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH)));
+        // Unique per Play press: lets the core distinguish this fresh
+        // session from Android restoring the previous session's
+        // intent after Exit (which must not boot the game again).
+        i.putExtra(ShellContract.EXTRA_SESSION_TOKEN,
+            SystemClock.elapsedRealtime() ^ (System.nanoTime() << 1));
         startActivityForResult(i, REQ_RUNTIME);
     }
 
     /** Settings renderer -> core renderer value ("auto"/"vulkan"/"opengl"). */
     String coreRendererValue() {
-        switch (PerfStats.rendererCode(prefs.getString("renderer", "Auto"))) {
+        switch (PerfStats.rendererCode(prefs.getString("renderer", "Vulkan"))) {
             case Armsx2Core.RENDERER_VULKAN: return "vulkan";
             case Armsx2Core.RENDERER_OPENGL: return "opengl";
             default: return "auto";
         }
     }
 
-    /** Settings internal resolution -> core upscale multiplier. */
+    /** Settings internal resolution -> core upscale multiplier
+     *  (0.25x..8x, default 1x; the old "Auto" also means 1x). */
     float coreUpscaleValue() {
-        switch (PerfStats.internalResolutionCode(
-                prefs.getString("internal_res", "Auto"))) {
-            case Armsx2Core.INTERNAL_HALF: return 0.5f;
-            case Armsx2Core.INTERNAL_FULL: return 1.0f;
-            default:
-                return GpuProbe.probe().tier() == GpuTier.TIER_LOW ? 0.5f : 1.0f;
-        }
+        return PerfStats.upscaleValue(prefs.getString("internal_res", "1x"));
     }
 
     /** Settings EE cycle scale -> core EECycleRate step (-3=50%, -1=75%, 0=100%). */
     int coreEeCycleRateValue() {
         switch (PerfStats.eeCycleScalePercent(
-                prefs.getString("ee_cycle_scale", "100%"))) {
+                prefs.getString("ee_cycle_scale", "50%"))) {
             case Armsx2Core.EE_CYCLE_50: return -3;
             case Armsx2Core.EE_CYCLE_75: return -1;
             default: return 0;
@@ -659,6 +725,18 @@ public class MainActivity extends Activity {
                     ThermalStatus.current(this))
                 .apply();
             refreshStatus();
+            return;
+        }
+        if (req == REQ_STARTUP_VIDEO) {
+            File iso = pendingIso, bios = pendingBios;
+            pendingIso = null; pendingBios = null;
+            // RESULT_OK: video finished/skipped/failed -> into the
+            // game. RESULT_CANCELED: Back during the video -> stay
+            // on the launcher.
+            if (res == RESULT_OK && iso != null && bios != null)
+                launchCore(iso, bios);
+            else
+                refreshStatus();
             return;
         }
         if (req == REQ_LOG) {
@@ -935,36 +1013,49 @@ public class MainActivity extends Activity {
         GpuProbe.applyTierDefaults(prefs);
         GpuProbe.Result gpu = GpuProbe.probe();
         spinnerRow(gfx, "Renderer", "renderer",
-            new String[]{"Auto", "Vulkan", "OpenGL"}, "Auto");
-        spinnerRow(gfx, "Internal resolution", "internal_res",
-            new String[]{"Auto", "0.5x", "1x"},
-            GpuTier.defaultInternalResolution(gpu.tier()));
+            new String[]{"Vulkan", "Auto", "OpenGL"}, "Vulkan");
+        spinnerRow(gfx, "Internal resolution (upscale)", "internal_res",
+            PerfStats.UPSCALE_OPTIONS, "1x");
+        spinnerRow(gfx, "Frame skipping", "frame_skip",
+            new String[]{"Off", "1", "2", "3", "4", "5"}, "1");
+        spinnerRow(gfx, "Aspect ratio", "aspect_ratio",
+            new String[]{PerfStats.ASPECT_STRETCH, PerfStats.ASPECT_16_9,
+                PerfStats.ASPECT_4_3, PerfStats.ASPECT_AUTO},
+            PerfStats.ASPECT_STRETCH);
+        switchRow(gfx, "Startup video", "startup_video", true);
         switchRow(gfx, "Fast boot (skip BIOS startup)", "fast_boot", true);
         spinnerRow(gfx, "EE cycle scale", "ee_cycle_scale",
-            new String[]{"100%", "75%", "50%"}, "100%");
+            new String[]{"50%", "75%", "100%"}, "50%");
         switchRow(gfx, "FPS counter", "fps_counter", true);
         switchRow(gfx, "Mute", "mute", false);
         TextView perfNote = tv("Every setting above is forwarded to the "
             + "ARMSX2 core when Play is pressed and applied to its real "
-            + "config before the game boots. Fast boot skips the BIOS "
-            + "startup animation and boots straight into the game (a BIOS "
-            + "file is still used; see BIOS below). EE cycle scale 100% is "
-            + "neutral; 75%/50% underclock the emulated EE, which can help "
-            + "weak phones but may break game timing. Settings are never "
-            + "changed automatically between sessions; Diagnostics records "
-            + "the effective settings of this and the previous Play session.",
+            + "config before the game boots. The defaults (Vulkan, 1x "
+            + "upscale, frame skipping 1, Stretch aspect, EE cycle scale "
+            + "50%) are applied on every Play together with the locked "
+            + "core defaults. Frame skipping 1 presents 1 of every 2 "
+            + "frames: it can raise the presented frame rate on weak "
+            + "phones, but motion looks less smooth; Off presents every "
+            + "frame. Higher upscale values (2x and up) are very heavy "
+            + "for a Mali-G57-class GPU and will drop the frame rate; "
+            + "0.25x is the fastest option if you need more fps. Fast "
+            + "boot skips the BIOS startup animation and boots straight "
+            + "into the game (a BIOS file is still used; see BIOS "
+            + "below). EE cycle scale 50% underclocks the emulated EE "
+            + "(EECycleRate -3), which can help weak phones but may "
+            + "break game timing; 100% is neutral. Settings are never "
+            + "changed automatically between sessions; Diagnostics "
+            + "records the effective settings of this and the previous "
+            + "Play session.",
             13, 0xFFBBBBBB, false);
         perfNote.setPadding(0, dp(12), 0, dp(6));
         gfx.addView(perfNote);
         TextView note = tv("Detected GPU: "
             + (gpu.detected() ? gpu.renderer : "not detected yet")
-            + " (tier " + GpuTier.tierName(gpu.tier()) + "). Renderer Auto lets "
-            + "the ARMSX2 core choose (Vulkan where the driver is healthy, "
-            + "OpenGL otherwise); choose Vulkan or OpenGL manually if one "
-            + "misbehaves on your driver. Internal resolution Auto starts at "
-            + (gpu.tier() == GpuTier.TIER_LOW ? "0.5x on this low-tier GPU" : "1x")
-            + "; 0.5x cuts GPU cost on weak phones. The app is fully "
-            + "offline and asks for no permissions.",
+            + " (tier " + GpuTier.tierName(gpu.tier()) + "). Vulkan is "
+            + "the default renderer; Auto lets the ARMSX2 core choose, "
+            + "and OpenGL is there if Vulkan misbehaves on your driver. "
+            + "The app is fully offline and asks for no permissions.",
             13, 0xFFBBBBBB, false);
         note.setPadding(0, dp(12), 0, dp(6));
         gfx.addView(note);

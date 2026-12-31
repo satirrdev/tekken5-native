@@ -29,7 +29,7 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
   shell tree (landscape menu, DualShock 2 touch overlay, English
   Settings/Diagnostics).
 - `gpl/` — GPL-3.0 license text, attribution, removed-components note.
-- `.github/workflows/build-v09.yml` — GitHub Actions CI that builds
+- `.github/workflows/build-v10.yml` — GitHub Actions CI that builds
   the APK and the GPL corresponding-source package.
 
 ## BIOS and game data
@@ -47,15 +47,32 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.9** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.10** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 9 / versionName 0.9, verifies
-the APK (launchable activity is our launcher, no INTERNET
+`id.satirr.tekken5native`, versionCode 10 / versionName 0.10,
+verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
-OpenPS2BIOS + license present, fast boot default on), and uploads
-two artifacts: the APK and the GPL source package.
+OpenPS2BIOS + license and the startup video present, fast boot
+default on, locked v0.10 defaults / frame skipping / upscale /
+aspect ratio / exit fix present in source), and uploads two
+artifacts: the APK and the GPL source package.
+
+## v0.10 defaults
+
+The user's own settings are the defaults, applied on every Play:
+Vulkan renderer, 1x upscale (options 0.25x-8x in Settings), frame
+skipping 1 (Off-5 in Settings), Stretch aspect ratio (16:9 / 4:3 /
+Auto in Settings), EE cycle rate -3 / cycle skip 3, MTVU on, VU1
+instant on, fast CDVD off, frame limiter on at 105%, turbo 2.0,
+slow-motion 1.0, host VSync off, bilinear (forced) texture
+filtering, HW mipmapping on, trilinear/anisotropy off, accurate
+blending Basic, texture preloading Full, display bilinear Smooth,
+widescreen/no-interlacing patches off, FMV aspect off, StretchY
+100. A startup video plays on Play (tap to skip, toggle in
+Settings), and Exit returns to the launcher. "Affinity Performance
+Cores" has no equivalent key in this core and is not faked.
 
 ## Attribution and license
 

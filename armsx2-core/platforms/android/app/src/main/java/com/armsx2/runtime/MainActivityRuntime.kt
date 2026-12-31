@@ -658,6 +658,34 @@ open class MainActivityRuntime : ComponentActivity() {
          *  started then, or a backup, a restore or the like that is still under way, it stays open ([canFinish]). For the
          *  latter it says why: the player is back in the library. */
         private fun finishApp() {
+            // Tekken 5 Native shell mode: our launcher lives in the
+            // SAME task underneath this activity (started with
+            // startActivityForResult), so finishAndRemoveTask()
+            // below destroyed the whole task including the launcher
+            // instead of returning to it (v0.9 "exit to launcher
+            // returns to the game/home" bug). Finish only this
+            // activity; onDestroy kills the ":core" process and the
+            // launcher is revealed. No achievements flush wait: the
+            // shell is offline with achievements disabled. If the VM
+            // is terminally stopped, finish even if canFinish()
+            // still says busy (shell has no import/backup UI that
+            // could legitimately hold the data folder); retry
+            // briefly first so a stop still unwinding can settle.
+            if (com.armsx2.shell.ShellMode.active) {
+                auxScope.launch(Dispatchers.IO) {
+                    repeat(20) {
+                        if (canFinish()) return@repeat
+                        if (eState.value == EmuState.STOPPED && !vmRunLoopActive)
+                            return@repeat
+                        kotlinx.coroutines.delay(250)
+                    }
+                    instance?.runOnUiThread {
+                        instance?.setResult(android.app.Activity.RESULT_OK)
+                        instance?.finish()
+                    }
+                }
+                return
+            }
             auxScope.launch(Dispatchers.IO) {
                 // A server that answers soon is not worth a message.
                 if (!NativeApp.flushAchievements(0.5f)) {
@@ -1210,6 +1238,12 @@ open class MainActivityRuntime : ComponentActivity() {
             InGameOverlay.frameLimitOn.value = resolved.frameLimit.frameLimitEnable
             instance?.runOnUiThread { InGameOverlay.loadStartedGame() }
             resolved.applyTo()
+            // Tekken 5 Native shell mode: locked defaults with no
+            // Settings-model field (host VSync off, warn-unsafe on,
+            // turbo/slomo scalars) go to the native base layer now,
+            // after native init and applyTo (which never writes
+            // those keys), so they stand for this boot.
+            com.armsx2.shell.ShellMode.applyNativeDefaults()
             // applyTo() pushed the per-stat OSD flags (= "Custom"); re-assert the stored OSD
             // mode on top so a Full / Min / Off choice from the menu or hotkey survives a
             // relaunch instead of snapping back to the per-stat selection every boot.
@@ -1645,6 +1679,11 @@ open class MainActivityRuntime : ComponentActivity() {
         val userHeldPause = mutableStateOf(false)
 
         fun resume() {
+            // Tekken 5 Native shell mode: after Exit, no resume
+            // path (dialog cancel, overlay, backstop) may bring the
+            // game back.
+            if (com.armsx2.shell.ShellMode.active &&
+                com.armsx2.shell.ShellMode.shellExited) return
             // Whatever the user was holding, they are done holding it.
             userHeldPause.value = false
             if (vmStopInProgress)
@@ -1703,6 +1742,10 @@ open class MainActivityRuntime : ComponentActivity() {
                 // state — this early return also used to leak a stale per-game rotation.
                 if (!vmRestartAfterStop) failPendingFileLoadOnBoot()
                 onReturnedToLibrary()
+                // Tekken 5 Native: honour a quit requested while the
+                // VM was already terminal; dropping the latch here
+                // left the shell activity open after Exit.
+                finishToLauncherIfRequested()
                 return
             }
 
@@ -1756,6 +1799,11 @@ open class MainActivityRuntime : ComponentActivity() {
          * launch was asked for meanwhile: that stop goes on.
          */
         private fun stayOpen(why: ExitAutosave): Boolean {
+            // Tekken 5 Native shell mode: Exit is explicit and there
+            // is no frontend to ask in; an autosave failure must not
+            // call the stop off and resume the game ("exit returns
+            // to the game"). The stop proceeds to shutdown.
+            if (com.armsx2.shell.ShellMode.active) return false
             val quit = synchronized(vmLifecycleLock) {
                 if (vmRestartAfterStop) return false
                 vmStopInProgress = false
@@ -3469,7 +3517,8 @@ open class MainActivityRuntime : ComponentActivity() {
                             // back up before treating this as game over.
                             kotlinx.coroutines.delay(1500)
                             if (eState.value == EmuState.STOPPED && !isVmStopInProgress()) {
-                                exitApp()
+                                com.armsx2.shell.ShellMode.exitToLauncher(
+                                    this@MainActivityRuntime)
                             }
                         }
                         else -> Unit
@@ -6795,7 +6844,10 @@ open class MainActivityRuntime : ComponentActivity() {
         // know to open the menu and tap Resume. open() pauses the VM AND shows
         // the pause menu, so returning lands straight on the Resume button.
         // No-op if the overlay is already up (it already paused the game).
-        if (eState.value == EmuState.RUNNING)
+        // Tekken 5 Native shell mode: the ARMSX2 overlay never
+        // shows; our pause dialog is the only pause surface.
+        if (eState.value == EmuState.RUNNING &&
+            !com.armsx2.shell.ShellMode.active)
             InGameOverlay.open()
         // Persist Vulkan pipeline cache before Android can reap the process.
         // ~VKShaderCache only fires on a clean device teardown, but swipe-kill
@@ -6887,6 +6939,11 @@ open class MainActivityRuntime : ComponentActivity() {
         // TV mode moving the app to the TV: nothing to launch.
         if (intent.getBooleanExtra(TvMode.EXTRA_TV_MOVE, false)) return
         setIntent(intent)
+        // Tekken 5 Native shell mode: a fresh Play delivered to the
+        // still-alive singleTop core activity re-applies the
+        // launcher Settings and session token (clearing the exit
+        // latch) before the launch is handled.
+        com.armsx2.shell.ShellMode.applyIntent(intent)
         handleExternalLaunchIntent(intent)
     }
 
@@ -6929,6 +6986,16 @@ open class MainActivityRuntime : ComponentActivity() {
     }
 
     private fun handleExternalLaunchIntent(intent: Intent?) {
+        // Tekken 5 Native shell mode: after Exit, Android can
+        // recreate this activity with the previous session's
+        // intent (same session token, still carrying the game
+        // path). Booting from it is the "exit returns to the
+        // game" bug; finish instead and reveal our launcher.
+        if (com.armsx2.shell.ShellMode.shouldIgnoreLaunch(intent)) {
+            setResult(android.app.Activity.RESULT_OK)
+            finish()
+            return
+        }
         val extras = com.armsx2.LaunchExtras.of(applicationContext, intent)
         val raw = extractLaunchUri(intent) ?: return launchFromIntent(null, extras)
         persistReadGrant(intent, raw)

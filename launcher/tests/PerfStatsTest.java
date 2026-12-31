@@ -15,17 +15,40 @@ public class PerfStatsTest {
     }
 
     public static void main(String[] args) {
-        // Settings mapping: defaults are Off/Balanced (v0.5 behaviour).
-        check(PerfStats.frameSkipCode("Off") == Armsx2Core.FRAME_SKIP_OFF, "skip Off");
-        check(PerfStats.frameSkipCode(null) == Armsx2Core.FRAME_SKIP_OFF, "skip null=Off");
-        check(PerfStats.frameSkipCode("bogus") == Armsx2Core.FRAME_SKIP_OFF, "skip bogus=Off");
-        check(PerfStats.frameSkipCode("Auto") == Armsx2Core.FRAME_SKIP_AUTO, "skip Auto");
-        check(PerfStats.frameSkipCode("1") == Armsx2Core.FRAME_SKIP_1, "skip 1");
-        check(PerfStats.frameSkipCode("2") == Armsx2Core.FRAME_SKIP_2, "skip 2");
+        // Frame skipping (v0.10): Off/1..5, default 1; old seeded
+        // "Auto" maps to 1.
+        check(PerfStats.frameSkipValue("Off") == 0, "skip Off=0");
+        check(PerfStats.frameSkipValue(null) == 1, "skip null=1");
+        check(PerfStats.frameSkipValue("bogus") == 1, "skip bogus=1");
+        check(PerfStats.frameSkipValue("Auto") == 1, "skip Auto=1");
+        check(PerfStats.frameSkipValue("1") == 1, "skip 1");
+        check(PerfStats.frameSkipValue("2") == 2, "skip 2");
+        check(PerfStats.frameSkipValue("5") == 5, "skip 5");
+        check("Off".equals(PerfStats.frameSkipLabel("Off")), "skip label Off");
+        check("1".equals(PerfStats.frameSkipLabel("Auto")), "skip label Auto=1");
         check("off".equals(PerfStats.frameSkipJson("Off")), "json off");
-        check("auto".equals(PerfStats.frameSkipJson("Auto")), "json auto");
-        check("1".equals(PerfStats.frameSkipJson("1")), "json 1");
-        check("2".equals(PerfStats.frameSkipJson("2")), "json 2");
+        check("1".equals(PerfStats.frameSkipJson("Auto")), "json auto=1");
+        check("3".equals(PerfStats.frameSkipJson("3")), "json 3");
+
+        // Upscale (v0.10): 0.25x..8x, default 1x; old "Auto" = 1x.
+        check(PerfStats.upscaleValue("0.25x") == 0.25f, "upscale 0.25");
+        check(PerfStats.upscaleValue("1.25x") == 1.25f, "upscale 1.25");
+        check(PerfStats.upscaleValue("8x") == 8.0f, "upscale 8");
+        check(PerfStats.upscaleValue("Auto") == 1.0f, "upscale Auto=1");
+        check(PerfStats.upscaleValue(null) == 1.0f, "upscale null=1");
+        check(PerfStats.upscaleValue("bogus") == 1.0f, "upscale bogus=1");
+        check(PerfStats.upscaleValue("99x") == 8.0f, "upscale clamp 8");
+        check(PerfStats.upscaleValue("0.1x") == 0.25f, "upscale clamp 0.25");
+        check("1x".equals(PerfStats.upscaleLabel("Auto")), "upscale label Auto");
+        check("2x".equals(PerfStats.upscaleLabel("2x")), "upscale label 2x");
+        check("0.5x".equals(PerfStats.internalResolutionLabel("0.5x")), "internal label 0.5x");
+
+        // Aspect ratio (v0.10): Stretch default / 16:9 / 4:3 / Auto.
+        check(PerfStats.aspectRatioCode(PerfStats.ASPECT_STRETCH) == 0, "aspect stretch=0");
+        check(PerfStats.aspectRatioCode("16:9") == 3, "aspect 16:9=3");
+        check(PerfStats.aspectRatioCode("4:3") == 2, "aspect 4:3=2");
+        check(PerfStats.aspectRatioCode("Auto") == 1, "aspect auto=1");
+        check(PerfStats.aspectRatioCode(null) == 0, "aspect null=stretch");
         check(PerfStats.performanceModeCode("Balanced") == Armsx2Core.PERF_BALANCED, "Balanced");
         check(PerfStats.performanceModeCode(null) == Armsx2Core.PERF_BALANCED, "null=Balanced");
         check(PerfStats.performanceModeCode("Fast") == Armsx2Core.PERF_FAST, "Fast");
@@ -99,11 +122,11 @@ public class PerfStatsTest {
             "snapshot defaults equal explicit defaults");
         check("".equals(PerfStats.settingsChanges(session1, session2Same)),
             "no settings change between identical sessions");
-        String session2Changed = PerfStats.settingsSnapshot("Vulkan", "1x",
+        String session2Changed = PerfStats.settingsSnapshot("Vulkan", "2x",
             "Off", "Balanced", "100%", "NTSC 60Hz");
         String changes = PerfStats.settingsChanges(session1, session2Changed);
-        check(changes.contains("internal Auto -> 1x"), "diff names internal");
-        check(changes.contains("frame_skip Auto -> Off"), "diff names frame skip");
+        check(changes.contains("internal 1x -> 2x"), "diff names internal");
+        check(changes.contains("frame_skip 1 -> Off"), "diff names frame skip");
         check(changes.contains("renderer Auto -> Vulkan"),
             "diff names renderer");
         check("".equals(PerfStats.settingsChanges("", session1)),

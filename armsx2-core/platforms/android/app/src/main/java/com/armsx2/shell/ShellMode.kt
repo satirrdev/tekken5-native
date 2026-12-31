@@ -18,10 +18,11 @@ import com.armsx2.runtime.MainActivityRuntime
 import id.satirr.tekken5native.CorePadInput
 import id.satirr.tekken5native.ShellContract
 import id.satirr.tekken5native.TouchControlsView
+import kr.co.iefriends.pcsx2.NativeApp
 import org.json.JSONObject
 
 /**
- * Tekken 5 Native shell mode (v0.9).
+ * Tekken 5 Native shell mode (v0.10).
  *
  * Our launcher (id.satirr.tekken5native.MainActivity, main process)
  * is the app's only entry point. This activity (com.armsx2.Main)
@@ -30,14 +31,28 @@ import org.json.JSONObject
  * (library, setup wizard, in-game overlay, built-in touch controls)
  * never shows. Instead our DualShock 2 touch overlay is attached
  * over the game, Back / the pause button opens our small pause
- * dialog, and leaving the game finishes this activity, which kills
- * only the ":core" process (MainActivityRuntime.onDestroy) and
- * returns to the launcher.
+ * dialog, and leaving the game finishes only this activity, which
+ * kills only the ":core" process (MainActivityRuntime.onDestroy)
+ * and returns to the launcher underneath in the same task.
  *
  * The launcher prepares the ISO/BIOS files and passes the effective
  * Settings as intent extras; [applyIntent] writes them into the
  * core's real config (ConfigStore global settings) before boot, in
  * this process, so no cross-process SharedPreferences writes happen.
+ *
+ * v0.10: the user's own settings are the locked defaults, written
+ * to the global config on every Play (see [applyIntent]) with
+ * per-game overrides of the same keys stripped, so nothing left in
+ * a per-game blob can silently outrank them. The four values that
+ * have no Settings-model field (host VSync, Warn About Unsafe
+ * Settings, Turbo/Slow-Motion scalars) are written straight to the
+ * native base layer in [applyNativeDefaults], called at boot from
+ * MainActivityRuntime.applyRendererPrefs (after native init, so
+ * the INI load cannot overwrite them). Exit goes through
+ * [exitToLauncher] + the shell branch of
+ * MainActivityRuntime.finishApp (finish() of this activity only,
+ * never finishAndRemoveTask, which destroyed the whole task
+ * including our launcher).
  */
 object ShellMode {
     /** True when this process was launched by our launcher. */
@@ -45,23 +60,60 @@ object ShellMode {
     var active: Boolean = false
         private set
 
+    /**
+     * True once the user has chosen Exit (pause dialog, boot-stuck
+     * dialog, or the game stopping on its own) in this process.
+     * While set, a restored/stale launch intent must not boot the
+     * game again; only a fresh Play (new session token) clears it.
+     */
+    @Volatile
+    var shellExited: Boolean = false
+        private set
+
+    /** Session token of the current Play press (0 = none/legacy). */
+    @Volatile
+    private var sessionToken: Long = 0L
+
     private var padInput: CorePadInput? = null
     private var pauseDialog: AlertDialog? = null
 
-    /** Settings keys our launcher owns; per-game overrides of these are dropped. */
+    /**
+     * Settings keys our launcher owns; per-game overrides of these
+     * are dropped on every Play. Names are the flat JSON keys of
+     * com.armsx2.config.Settings (field names), verified against
+     * Settings.toJson / the per-game diff writer.
+     */
     private val SHELL_MANAGED_KEYS = listOf(
+        // Launcher Settings choices (user's pick wins, per-game cannot)
         "renderer", "upscaleFloat", "enableFastBoot", "eeCycleRate",
-        "osdShowFps", "audioMuted", "orientation",
+        "osdShowFps", "audioMuted", "orientation", "frameSkip",
+        "aspectRatio",
+        // Locked v0.10 defaults (the user's settings)
+        "textureFiltering", "hwMipmap", "triFilter", "maxAnisotropy",
+        "accurateBlendingUnit", "texturePreloading", "fmvAspectRatio",
+        "displayBilinear", "enableWideScreenPatches",
+        "enableNoInterlacingPatches", "stretchY",
+        "eeCycleSkip", "vu1ThreadChoice", "vu1Instant", "fastCDVD",
+        "frameLimitEnable", "nominalSpeedPercent",
     )
 
     /**
      * Read the shell extras and apply them. Call from
-     * MainActivityRuntime.onCreate right after prefs are initialised
-     * and before setup/BIOS/config state is read.
+     * MainActivityRuntime.onCreate (and onNewIntent for a fresh
+     * Play delivered to the still-alive singleTop activity) right
+     * after prefs are initialised and before setup/BIOS/config
+     * state is read.
      */
     fun applyIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(ShellContract.EXTRA_SHELL, false) != true) return
         active = true
+        val token = intent.getLongExtra(ShellContract.EXTRA_SESSION_TOKEN, 0L)
+        if (token != 0L && token != sessionToken) {
+            // A fresh Play press: this is a new session, not a
+            // restore of the exited one.
+            sessionToken = token
+            shellExited = false
+        }
 
         // The launcher prepared the BIOS file and the game image, so
         // setup is complete by construction; the wizard must never run.
@@ -77,17 +129,34 @@ object ShellMode {
         }
         MainActivityRuntime.setupComplete.value = true
 
-        // Apply the launcher's Settings to the core's real global config.
+        // Apply the launcher's Settings plus the locked v0.10
+        // defaults to the core's real global config. Values the
+        // user can change in our Settings (renderer, upscale, EE
+        // cycle rate, frame skipping, aspect ratio, fast boot, FPS
+        // counter, mute) come from the intent extras; everything
+        // else below is written exactly as the user's settings
+        // screenshot on every Play.
         runCatching {
             val g = ConfigStore.loadGlobal()
             val renderer = intent.getStringExtra(ShellContract.EXTRA_RENDERER)
                 ?.takeIf { it == "auto" || it == "vulkan" || it == "opengl" }
-                ?: g.output.renderer
+                ?: "vulkan"
             val updated = g.copy(
                 cpu = g.cpu.copy(
                     eeCycleRate = intent.getIntExtra(
-                        ShellContract.EXTRA_EE_CYCLE_RATE, g.cpu.eeCycleRate,
+                        ShellContract.EXTRA_EE_CYCLE_RATE, -3,
                     ).coerceIn(-3, 0),
+                    eeCycleSkip = 3,
+                    vu1ThreadChoice = 1, // THREAD_ON (MTVU forced on)
+                    vu1Instant = true,
+                    fastCDVD = false,
+                ),
+                frameLimit = g.frameLimit.copy(
+                    frameLimitEnable = true,
+                    nominalSpeedPercent = 105,
+                    frameSkip = intent.getIntExtra(
+                        ShellContract.EXTRA_FRAME_SKIP, 1,
+                    ).coerceIn(0, 5),
                 ),
                 audio = g.audio.copy(
                     audioMuted = intent.getBooleanExtra(
@@ -98,12 +167,30 @@ object ShellMode {
                     enableFastBoot = intent.getBooleanExtra(
                         ShellContract.EXTRA_FAST_BOOT, true,
                     ),
+                    enableWideScreenPatches = false,
+                    enableNoInterlacingPatches = false,
+                ),
+                graphics = g.graphics.copy(
+                    textureFiltering = 1, // Bilinear (Forced)
+                    hwMipmap = true,
+                    accurateBlendingUnit = 1, // Basic
+                    texturePreloading = 2, // Full
+                    displayBilinear = 1, // Smooth
+                ),
+                hwFixes = g.hwFixes.copy(
+                    triFilter = 0, // Off
+                    maxAnisotropy = 0, // Off
                 ),
                 output = g.output.copy(
                     renderer = renderer,
                     upscaleFloat = intent.getFloatExtra(
-                        ShellContract.EXTRA_UPSCALE, g.output.upscaleFloat,
-                    ).coerceIn(0.25f, 5.0f),
+                        ShellContract.EXTRA_UPSCALE, 1.0f,
+                    ).coerceIn(0.25f, 8.0f),
+                    aspectRatio = intent.getIntExtra(
+                        ShellContract.EXTRA_ASPECT_RATIO, 0,
+                    ).coerceIn(0, 3), // 0 Stretch / 1 Auto / 2 4:3 / 3 16:9
+                    fmvAspectRatio = 0, // Off
+                    stretchY = 100,
                     orientation = 1, // landscape, like our launcher
                 ),
                 osd = g.osd.copy(
@@ -121,8 +208,79 @@ object ShellMode {
             "Tekken5Native",
             "shell mode: launcher launch, bios=$biosPath " +
                 "renderer=${intent.getStringExtra(ShellContract.EXTRA_RENDERER)} " +
+                "upscale=${intent.getFloatExtra(ShellContract.EXTRA_UPSCALE, 1.0f)} " +
+                "frameSkip=${intent.getIntExtra(ShellContract.EXTRA_FRAME_SKIP, 1)} " +
+                "aspect=${intent.getIntExtra(ShellContract.EXTRA_ASPECT_RATIO, 0)} " +
                 "fastBoot=${intent.getBooleanExtra(ShellContract.EXTRA_FAST_BOOT, true)}",
         )
+    }
+
+    /**
+     * Locked defaults with no Settings-model field, written to the
+     * native base layer: Host VSync OFF (EmuCore/GS/VsyncEnable —
+     * deliberately not DisplaySettings.panelSync, a different
+     * setting), Warn About Unsafe Settings ON, Turbo scalar 2.0,
+     * Slow-Motion scalar 1.0 (native default is 0.5, so this must
+     * be written). Call at boot after native init and after
+     * Settings.applyTo (MainActivityRuntime.applyRendererPrefs);
+     * applyTo never writes these keys, so they stand.
+     *
+     * Note: "Affinity Performance Cores" from the user's settings
+     * has no key in this core (affinityMode is retired, see
+     * ConfigStore RETIRED_GAME_FIELDS); no fake setting is written.
+     */
+    fun applyNativeDefaults() {
+        if (!active) return
+        runCatching {
+            NativeApp.setSetting("EmuCore/GS", "VsyncEnable", "bool", "false")
+            NativeApp.setSetting("EmuCore", "WarnAboutUnsafeSettings", "bool", "true")
+            NativeApp.setSetting("Framerate", "TurboScalar", "float", "2.0")
+            NativeApp.setSetting("Framerate", "SlomoScalar", "float", "1.0")
+            NativeApp.commitSettings()
+        }.onFailure {
+            android.util.Log.w("Tekken5Native", "shell native defaults failed", it)
+        }
+    }
+
+    /**
+     * Whether a launch intent must be ignored instead of booting:
+     * after Exit, Android can recreate this activity with the
+     * previous session's intent (same session token, still carrying
+     * the game path); booting from it is the "exit returns to the
+     * game" bug. A fresh Play carries a new token and is let
+     * through (and clears [shellExited] in [applyIntent]).
+     */
+    fun shouldIgnoreLaunch(intent: Intent?): Boolean {
+        if (!active || !shellExited) return false
+        val token = intent?.getLongExtra(ShellContract.EXTRA_SESSION_TOKEN, 0L) ?: 0L
+        return token == 0L || token == sessionToken
+    }
+
+    /**
+     * The one shell exit route (pause dialog, boot-stuck dialog,
+     * game stopped on its own): latch [shellExited] so no stale
+     * intent can reboot the game, drop the game path from this
+     * activity's intent so a recreation has nothing to boot, then
+     * stop the VM cleanly via MainActivityRuntime.exitApp, whose
+     * shell finish path finishes only this activity and reveals
+     * our launcher underneath.
+     */
+    fun exitToLauncher(activity: Activity) {
+        if (!active) {
+            MainActivityRuntime.exitApp()
+            return
+        }
+        shellExited = true
+        padInput?.releaseAll()
+        runCatching {
+            val clean = Intent(activity.intent)
+            clean.removeExtra(ShellContract.EXTRA_PATH)
+            clean.removeExtra("game")
+            clean.removeExtra("rom")
+            clean.removeExtra("uri")
+            activity.intent = clean
+        }
+        MainActivityRuntime.exitApp()
     }
 
     /**
@@ -188,12 +346,17 @@ object ShellMode {
 
     /**
      * Our pause dialog: Resume, or Exit back to the launcher.
-     * Exit goes through MainActivityRuntime.exitApp(), which stops
-     * the VM cleanly (memcard/savestate flush) and finishes this
-     * activity; onDestroy then kills only the ":core" process.
+     * Exit goes through [exitToLauncher], which stops the VM
+     * cleanly (memcard/savestate flush) and finishes only this
+     * activity; onDestroy then kills only the ":core" process and
+     * our launcher underneath is revealed.
      */
     fun showPauseDialog(activity: Activity) {
         if (!active || activity.isFinishing) return
+        if (shellExited) {
+            exitToLauncher(activity)
+            return
+        }
         if (pauseDialog?.isShowing == true) return
         padInput?.releaseAll()
         val wasRunning = MainActivityRuntime.eState.value == EmuState.RUNNING
@@ -205,13 +368,13 @@ object ShellMode {
             .setTitle("Tekken 5 Native")
             .setMessage("Game paused.")
             .setPositiveButton("Resume") { _, _ ->
-                if (wasRunning) MainActivityRuntime.resume()
+                if (wasRunning && !shellExited) MainActivityRuntime.resume()
             }
             .setNegativeButton("Exit to launcher") { _, _ ->
-                MainActivityRuntime.exitApp()
+                exitToLauncher(activity)
             }
             .setOnCancelListener {
-                if (wasRunning) MainActivityRuntime.resume()
+                if (wasRunning && !shellExited) MainActivityRuntime.resume()
             }
             .show()
     }
@@ -224,6 +387,10 @@ object ShellMode {
      */
     fun showBootStuckDialog(activity: Activity) {
         if (!active || activity.isFinishing) return
+        if (shellExited) {
+            exitToLauncher(activity)
+            return
+        }
         if (pauseDialog?.isShowing == true) return
         pauseDialog = AlertDialog.Builder(activity)
             .setTitle("Tekken 5 Native")
@@ -235,7 +402,7 @@ object ShellMode {
             )
             .setPositiveButton("Keep waiting", null)
             .setNegativeButton("Exit to launcher") { _, _ ->
-                MainActivityRuntime.exitApp()
+                exitToLauncher(activity)
             }
             .show()
     }

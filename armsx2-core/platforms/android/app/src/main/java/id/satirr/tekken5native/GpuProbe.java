@@ -59,16 +59,18 @@ public final class GpuProbe {
         SharedPreferences.Editor ed = prefs.edit()
             .putString("gpu_renderer_detected", gpu.renderer)
             .putString("gpu_tier_detected", GpuTier.tierName(tier));
+        // v0.10: the user's own settings are the defaults for every
+        // tier (Vulkan, 1x upscale, EE 50% = EECycleRate -3,
+        // frame skipping 1). Tier seeding only materialises those
+        // defaults for absent keys; stored values are never touched.
         StringBuilder seeded = new StringBuilder();
         if (!prefs.contains("frame_skip")) {
-            String v = GpuTier.defaultFrameSkip(tier);
-            ed.putString("frame_skip", v);
-            seeded.append("frame_skip=").append(v).append(' ');
+            ed.putString("frame_skip", "1");
+            seeded.append("frame_skip=1 ");
         }
         if (!prefs.contains("internal_res")) {
-            String v = GpuTier.defaultInternalResolution(tier);
-            ed.putString("internal_res", v);
-            seeded.append("internal_res=").append(v).append(' ');
+            ed.putString("internal_res", "1x");
+            seeded.append("internal_res=1x ");
         }
         if (!prefs.contains("performance_mode")) {
             String v = GpuTier.defaultPerformanceMode(tier);
@@ -76,12 +78,16 @@ public final class GpuProbe {
             seeded.append("performance_mode=").append(v).append(' ');
         }
         if (!prefs.contains("renderer")) {
-            ed.putString("renderer", "Auto");
-            seeded.append("renderer=Auto ");
+            ed.putString("renderer", "Vulkan");
+            seeded.append("renderer=Vulkan ");
         }
         if (!prefs.contains("ee_cycle_scale")) {
-            ed.putString("ee_cycle_scale", "100%");
-            seeded.append("ee_cycle_scale=100% ");
+            ed.putString("ee_cycle_scale", "50%");
+            seeded.append("ee_cycle_scale=50% ");
+        }
+        if (!prefs.contains("aspect_ratio")) {
+            ed.putString("aspect_ratio", PerfStats.ASPECT_STRETCH);
+            seeded.append("aspect_ratio=Stretch ");
         }
         if (seeded.length() > 0)
             ed.putString("gpu_defaults_seeded",

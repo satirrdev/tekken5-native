@@ -1,0 +1,187 @@
+name: Build Tekken 5 Native v0.10 (our launcher + ARMSX2 core)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install SDK platform 37, NDK 29, CMake 3.31.6
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.31.6"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('armsx2-core/platforms/android/**/*.gradle*', 'armsx2-core/platforms/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      - name: Verify shell architecture (our launcher is the entry point)
+        run: |
+          MANIFEST=armsx2-core/platforms/android/app/src/main/AndroidManifest.xml
+          # Exactly one LAUNCHER intent-filter, on our MainActivity.
+          test "$(grep -c 'android.intent.category.LAUNCHER' "$MANIFEST")" = "1"
+          grep -A8 'id.satirr.tekken5native.MainActivity' "$MANIFEST" | grep -q 'android.intent.category.LAUNCHER'
+          # Core activity: separate ":core" process, not exported.
+          grep -A6 'android:name=".Main"' "$MANIFEST" | grep -q 'android:process=":core"'
+          grep -A6 'android:name=".Main"' "$MANIFEST" | grep -q 'android:exported="false"'
+          # Launcher sources are in the app module.
+          test -f armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
+          test -f armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/TouchControlsView.java
+          test -f armsx2-core/platforms/android/app/src/main/java/com/armsx2/shell/ShellMode.kt
+          echo "shell architecture OK"
+
+      - name: Verify fast boot default (skip BIOS startup)
+        run: |
+          grep -n "val enableFastBoot: Boolean = true" \
+            armsx2-core/platforms/android/app/src/main/java/com/armsx2/config/Settings.kt
+          grep -n '"fast_boot", true' \
+            armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
+
+      - name: Verify v0.10 defaults, frame skipping, upscale, aspect, startup video, exit fix
+        run: |
+          SHELL=armsx2-core/platforms/android/app/src/main/java/com/armsx2/shell/ShellMode.kt
+          MAIN=armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
+          RUNTIME=armsx2-core/platforms/android/app/src/main/java/com/armsx2/runtime/MainActivityRuntime.kt
+          # Locked defaults written on every Play (user's settings;
+          # upscale default is 1x per the 31 Dec correction).
+          for pat in 'eeCycleSkip = 3' 'vu1ThreadChoice = 1' 'vu1Instant = true' \
+              'fastCDVD = false' 'frameLimitEnable = true' \
+              'nominalSpeedPercent = 105' 'textureFiltering = 1' \
+              'hwMipmap = true' 'accurateBlendingUnit = 1' \
+              'texturePreloading = 2' 'displayBilinear = 1' \
+              'triFilter = 0' 'maxAnisotropy = 0' \
+              'enableWideScreenPatches = false' \
+              'enableNoInterlacingPatches = false' \
+              'fmvAspectRatio = 0' 'stretchY = 100' \
+              'coerceIn(0.25f, 8.0f)' '"frameSkip"' '"aspectRatio"'; do
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode missing: $pat"; exit 1; }
+          done
+          # Native-only locked defaults.
+          for pat in '"VsyncEnable", "bool", "false"' \
+              '"WarnAboutUnsafeSettings", "bool", "true"' \
+              '"TurboScalar", "float", "2.0"' \
+              '"SlomoScalar", "float", "1.0"'; do
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: native default missing: $pat"; exit 1; }
+          done
+          grep -q 'ShellMode.applyNativeDefaults()' "$RUNTIME"
+          # Launcher defaults + migration + Settings UI.
+          for pat in 'v010_defaults_migrated' '"Frame skipping"' \
+              '"Aspect ratio"' '"Startup video"' \
+              'EXTRA_FRAME_SKIP' 'EXTRA_ASPECT_RATIO' \
+              'EXTRA_SESSION_TOKEN' 'StartupVideoActivity'; do
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: launcher missing: $pat"; exit 1; }
+          done
+          grep -q 'DEFAULT_UPSCALE = 1.0f' \
+            armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/PerfStats.java
+          grep -q '"8x"' \
+            armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/PerfStats.java
+          # Exit fix: shell finish must not remove the whole task.
+          grep -q 'shellExited' "$SHELL"
+          grep -q 'shouldIgnoreLaunch' "$RUNTIME"
+          # Startup video asset + activity declared, not exported.
+          test -f armsx2-core/platforms/android/app/src/main/assets/startup.mp4
+          grep -A3 'StartupVideoActivity' \
+            armsx2-core/platforms/android/app/src/main/AndroidManifest.xml \
+            | grep -q 'android:exported="false"'
+          # Launcher tree and app-module copy stay in sync.
+          diff -rq launcher/app/src/main/java/id/satirr/tekken5native \
+            armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native
+          echo "v0.10 verification OK"
+
+      - name: Fetch shaderc third-party deps
+        working-directory: armsx2-core/platforms/android
+        run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
+
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android || true
+
+      - name: Build APK (assemblePlayRelease)
+        working-directory: armsx2-core/platforms/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assemblePlayRelease \
+            -Parmsx2.applicationId=id.satirr.tekken5native \
+            -Parmsx2.versionCode=10 \
+            -Parmsx2.versionName=0.10 \
+            "-Parmsx2.appLabel=Tekken 5 Native" \
+            -Parmsx2.lto=off \
+            -Parmsx2.commit=6812270467 \
+            --console=plain
+
+      - name: Collect and verify APK
+        run: |
+          APK=$(find armsx2-core/platforms/android/app/build/outputs/apk -name '*.apk' | head -1)
+          echo "Built: $APK"
+          cp "$APK" tekken5-native-launcher-v0.10.apk
+          ls -lh tekken5-native-launcher-v0.10.apk
+          sha256sum tekken5-native-launcher-v0.10.apk
+          unzip -l tekken5-native-launcher-v0.10.apk | grep -E '\.so$' | head -20
+          # Core library present, old in-house engine absent.
+          unzip -l tekken5-native-launcher-v0.10.apk | grep -q 'lib/arm64-v8a/libemucore.so' \
+            || { echo "ERROR: libemucore.so missing"; exit 1; }
+          if unzip -l tekken5-native-launcher-v0.10.apk | grep -q libtekken5runtime; then
+            echo "ERROR: old engine libtekken5runtime.so present"; exit 1
+          fi
+          # Built-in OpenPS2BIOS + its license present.
+          unzip -l tekken5-native-launcher-v0.10.apk | grep -q 'assets/bios/OpenPS2BIOS-0.8.bin' \
+            || { echo "ERROR: OpenPS2BIOS missing"; exit 1; }
+          unzip -l tekken5-native-launcher-v0.10.apk | grep -q 'assets/licenses/OpenPS2BIOS-LICENSE.txt' \
+            || { echo "ERROR: OpenPS2BIOS license missing"; exit 1; }
+          # Startup video present.
+          unzip -l tekken5-native-launcher-v0.10.apk | grep -q 'assets/startup.mp4' \
+            || { echo "ERROR: startup.mp4 missing"; exit 1; }
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
+          "$AAPT" dump badging tekken5-native-launcher-v0.10.apk | head -5
+          # Entry point must be OUR launcher, not the ARMSX2 frontend.
+          "$AAPT" dump badging tekken5-native-launcher-v0.10.apk \
+            | grep -q "launchable-activity: name='id.satirr.tekken5native.MainActivity'" \
+            || { echo "ERROR: launchable activity is not our launcher"; exit 1; }
+          "$AAPT" dump badging tekken5-native-launcher-v0.10.apk \
+            | grep -q "versionCode='10'" \
+            || { echo "ERROR: versionCode is not 10"; exit 1; }
+          "$AAPT" dump permissions tekken5-native-launcher-v0.10.apk || true
+          if "$AAPT" dump permissions tekken5-native-launcher-v0.10.apk | grep -q INTERNET; then
+            echo "ERROR: INTERNET permission present"; exit 1
+          fi
+          echo "APK verification OK"
+
+      - name: Build GPL corresponding-source package
+        run: |
+          chmod +x make-source-package.sh
+          ./make-source-package.sh || echo "source package script failed (non-fatal, see log)"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tekken5-native-launcher-v0.10
+          path: tekken5-native-launcher-v0.10.apk
+          if-no-files-found: error
+
+      - name: Upload GPL source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tekken5-native-v0.10-source
+          path: tekken5-native-v0.10-source.tar.gz
+          if-no-files-found: warn

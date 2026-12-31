@@ -19,6 +19,13 @@ package id.satirr.tekken5native;
  *   eeCycleRate    -3..0 EE underclock steps      (CpuSettings.eeCycleRate)
  *   fpsCounter     native OSD FPS                 (OsdSettings.osdShowFps)
  *   muted          audio mute                     (AudioSettings.audioMuted)
+ *   frameSkip      0..5, present 1 of every N+1 frames
+ *                  (FrameLimitSettings.frameSkip -> NativeApp.setFrameSkip)
+ *   aspectRatio    0 Stretch / 1 Auto / 2 4:3 / 3 16:9
+ *                  (OutputSettings.aspectRatio)
+ *   sessionToken   unique per Play press; lets the core tell a fresh
+ *                  Play apart from Android restoring the previous
+ *                  session's intent after Exit (v0.10 exit fix).
  * Settings with no real core equivalent are not sent and are not
  * shown as connected in our Settings screen.
  */
@@ -40,4 +47,10 @@ public final class ShellContract {
     public static final String EXTRA_EE_CYCLE_RATE = "id.satirr.tekken5native.EE_CYCLE_RATE";
     public static final String EXTRA_FPS_COUNTER = "id.satirr.tekken5native.FPS_COUNTER";
     public static final String EXTRA_MUTED = "id.satirr.tekken5native.MUTED";
+    /** Frame skipping 0..5 (0 = Off, N = present 1 of every N+1 frames). */
+    public static final String EXTRA_FRAME_SKIP = "id.satirr.tekken5native.FRAME_SKIP";
+    /** Aspect ratio code: 0 Stretch, 1 Auto, 2 4:3, 3 16:9. */
+    public static final String EXTRA_ASPECT_RATIO = "id.satirr.tekken5native.ASPECT_RATIO";
+    /** Unique token for this Play press (long). */
+    public static final String EXTRA_SESSION_TOKEN = "id.satirr.tekken5native.SESSION_TOKEN";
 }
