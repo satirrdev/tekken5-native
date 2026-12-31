@@ -58,4 +58,4 @@ uploads two artifacts: the APK and the GPL source package.
   project, not affiliated with or endorsed by either company.
 
 The combined work is distributed under the **GNU General Public
-License v3.0** (see `gpl/COPYING.GPLv3` and `gpl/ATTRIBUTION.md`).
+License v3.0**, the same license as ARMSX2 (see `LICENSE`, `gpl/COPYING.GPLv3` and `gpl/ATTRIBUTION.md`). The launcher skin in this repository is likewise GPL-3.0.
