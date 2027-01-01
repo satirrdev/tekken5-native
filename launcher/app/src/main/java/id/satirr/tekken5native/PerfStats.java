@@ -72,10 +72,12 @@ public final class PerfStats {
 
     // Target FPS pref "target_fps" (v0.13). Off is the default and
     // keeps every v0.12 behaviour (frame skipping as chosen, no
-    // presented-FPS cap, no frame generation). An explicit target
-    // overrides the effective frame skipping to Off (the Settings
-    // UI says so): capping or generating presented frames while
-    // also presenting 1 of every N+1 would fight itself.
+    // presented-FPS cap, no frame generation). Since v0.17 an
+    // explicit 30/45/60 cap and the user's frame skipping work
+    // together (cap = presented ceiling, skipping = fewer
+    // presents to compose); only LSFG frame generation (90/120)
+    // forces skipping Off, because it interpolates between
+    // presented frames.
     //   30 / 45  -> FrameLimitSettings.fpsLimit cap (presented FPS
     //               cap; emulation speed/NominalScalar untouched,
     //               so Normal Speed 105% stays exactly as locked)
@@ -151,14 +153,41 @@ public final class PerfStats {
     }
 
     /**
-     * Effective frame skipping for a target: any explicit target
-     * forces Off (0), whatever the Frame skipping setting says;
-     * Off keeps the user's frame-skip choice.
+     * Effective frame skipping for a target (v0.17): the user's
+     * frame-skip choice is kept for Off and for the 30/45/60
+     * presented caps; only LSFG frame generation (90/120) forces
+     * Off (0), and the launcher keeps the choice even then when
+     * no Lossless.dll is imported (LSFG cannot run).
      */
     public static int effectiveFrameSkip(String targetPref,
             String frameSkipPref) {
-        return targetFpsValue(targetPref) != 0
+        return targetFpsFrameGen(targetPref)
             ? 0 : frameSkipValue(frameSkipPref);
+    }
+
+    // Performance preset pref "performance_preset" (v0.17):
+    // "Balanced" (locked defaults) / "Mali low-end" (one-tap
+    // bundle: 360p, frame skipping 1, EE 50%, renderer Auto in
+    // the launcher; Minimum blending, mipmap off, Partial
+    // texture preloading in the core via EXTRA_PERF_PRESET).
+    public static final String PERF_PRESET_BALANCED = "Balanced";
+    public static final String PERF_PRESET_MALI_LOW = "Mali low-end";
+    public static final String[] PERF_PRESET_OPTIONS = {
+        PERF_PRESET_BALANCED, PERF_PRESET_MALI_LOW,
+    };
+
+    public static boolean isMaliLowPreset(String pref) {
+        return PERF_PRESET_MALI_LOW.equals(pref);
+    }
+
+    public static String perfPresetLabel(String pref) {
+        return isMaliLowPreset(pref)
+            ? PERF_PRESET_MALI_LOW : PERF_PRESET_BALANCED;
+    }
+
+    /** Shell value for the performance-preset setting. */
+    public static String perfPresetJson(String pref) {
+        return isMaliLowPreset(pref) ? "mali-low" : "balanced";
     }
 
     // Aspect ratio pref "aspect_ratio" (v0.10): labels below map to

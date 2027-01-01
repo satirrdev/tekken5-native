@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.16 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.17 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -50,7 +50,7 @@ import com.armsx2.R;
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
-    static final String VERSION = "0.16";
+    static final String VERSION = "0.17";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -612,10 +612,13 @@ public class MainActivity extends Activity {
                 ? " (LSFG x2, Vulkan, Lossless.dll "
                     + (lsfgDllFile().isFile() ? "imported" : "NOT imported")
                     + ")" : "")
+            + " \u00B7 Performance preset "
+            + PerfStats.perfPresetLabel(prefs.getString("performance_preset", "Balanced"))
             + " \u00B7 Frame skipping "
             + PerfStats.frameSkipLabel(prefs.getString("frame_skip", "1"))
-            + (PerfStats.targetFpsValue(prefs.getString("target_fps", "Off")) != 0
-                ? " (effective Off: explicit Target FPS overrides it)" : "")
+            + (PerfStats.targetFpsFrameGen(prefs.getString("target_fps", "Off"))
+                    && lsfgDllFile().isFile()
+                ? " (effective Off: LSFG frame generation needs every frame)" : "")
             + " \u00B7 Aspect ratio "
             + PerfStats.aspectRatioLabel(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH))
             + " \u00B7 Fast boot " + (prefs.getBoolean("fast_boot", true) ? "on" : "off")
@@ -662,7 +665,8 @@ public class MainActivity extends Activity {
         i.putExtra(ShellContract.EXTRA_EE_CYCLE_RATE, coreEeCycleRateValue());
         i.putExtra(ShellContract.EXTRA_FPS_COUNTER, prefs.getBoolean("fps_counter", true));
         i.putExtra(ShellContract.EXTRA_MUTED, prefs.getBoolean("mute", false));
-        // v0.13: an explicit Target FPS forces effective frame
+        // v0.17: Target FPS 30/45/60 and frame skipping work
+        // together; only active LSFG (90/120 + DLL) forces
         // skipping Off (stated in Settings + snapshot above).
         i.putExtra(ShellContract.EXTRA_FRAME_SKIP,
             (PerfStats.targetFpsFrameGen(prefs.getString("target_fps", "Off"))
@@ -671,6 +675,8 @@ public class MainActivity extends Activity {
                 : PerfStats.effectiveFrameSkip(
                     prefs.getString("target_fps", "Off"),
                     prefs.getString("frame_skip", "1")));
+        i.putExtra(ShellContract.EXTRA_PERF_PRESET,
+            PerfStats.perfPresetJson(prefs.getString("performance_preset", "Balanced")));
         i.putExtra(ShellContract.EXTRA_TARGET_FPS,
             PerfStats.targetFpsValue(prefs.getString("target_fps", "Off")));
         i.putExtra(ShellContract.EXTRA_LSFG_DLL_PATH,
@@ -1455,6 +1461,39 @@ public class MainActivity extends Activity {
                 + "the safe fallback and applies on the next Play.",
                 13, 0xFFBBBBBB, false));
         }
+        spinnerRow(gfx, "Performance preset", "performance_preset",
+            PerfStats.PERF_PRESET_OPTIONS, PerfStats.PERF_PRESET_BALANCED,
+            () -> {
+                // One-tap bundle (v0.17): writes the existing
+                // prefs below; nothing changes silently later.
+                if (PerfStats.isMaliLowPreset(
+                        prefs.getString("performance_preset", "Balanced"))) {
+                    prefs.edit()
+                        .putString("resolution_preset", "360p")
+                        .putString("frame_skip", "1")
+                        .putString("ee_cycle_scale", "50%")
+                        .putString("renderer", "Auto")
+                        .apply();
+                } else {
+                    prefs.edit()
+                        .putString("resolution_preset", PerfStats.RES_NATIVE_PS2)
+                        .putString("frame_skip", "1")
+                        .apply();
+                }
+                showSettings();
+            });
+        TextView presetNote = tv("Mali low-end (v0.17) is a one-tap "
+            + "bundle for Mali-G57-class phones: 360p resolution, "
+            + "frame skipping 1, EE cycle scale 50%, renderer Auto "
+            + "(OpenGL on stock Mali), plus Minimum blending, "
+            + "mipmap off and Partial texture preloading in the "
+            + "core. Balanced restores Native PS2 (448p) and the "
+            + "locked graphics defaults. Target FPS is not "
+            + "changed by the preset. You can still adjust every "
+            + "setting below afterwards.",
+            13, 0xFFBBBBBB, false);
+        presetNote.setPadding(0, dp(4), 0, dp(6));
+        gfx.addView(presetNote);
         spinnerRow(gfx, "Resolution", "resolution_preset",
             PerfStats.RESOLUTION_OPTIONS, PerfStats.RES_NATIVE_PS2);
         TextView resNote = tv("Resolution presets set the render "
@@ -1490,9 +1529,13 @@ public class MainActivity extends Activity {
             + "a supported GPU (Adreno 7xx or newer, Adreno 6xx on "
             + "Turnip, or Mali on malisx2 - stock Mali is NOT "
             + "supported), and a 90/120 Hz panel; on a 60 Hz panel "
-            + "they cannot be displayed and will not help. Choosing "
-            + "any explicit Target FPS forces effective Frame "
-            + "skipping to Off, whatever Frame skipping above says. "
+            + "they cannot be displayed and will not help. Since "
+            + "v0.17 Target FPS 30/45/60 and Frame skipping work "
+            + "together: the cap is the presented ceiling and "
+            + "skipping still drops presents to save GPU work, so "
+            + "Presented can sit below the cap when skipping is "
+            + "high. Only active 90/120 frame generation forces "
+            + "Frame skipping Off. "
             + "The FPS counter shows the presented rate (the LSFG "
             + "line for 90/120).",
             13, 0xFFBBBBBB, false);
@@ -2036,7 +2079,7 @@ public class MainActivity extends Activity {
                 "Loading input profile", "LSFG", "Lsfg", "filter=",
                 "textureFiltering", "align", "halfPixel", "UserHacks",
                 "@@ANDROID_PNACH@@", "cheats", "Cheats", "pnach",
-                "@@ANDROID_FPSCAPP@@", "@@ANDROID_FRAMESKIP@@",
+                "@@ANDROID_FPSCAPP@@", "@@ANDROID_FRAMESKIP@@", "@@PRESENT@@",
                 "@@ANDROID_SPEED@@"};
             StringBuilder out = new StringBuilder();
             int kept = 0;

@@ -53,9 +53,15 @@ public class PerfStatsTest {
         check(PerfStats.targetFpsLsfgMultiplier(PerfStats.TARGET_FPS_90) == 2, "lsfg x2");
         check(PerfStats.targetFpsLsfgMultiplier("Off") == 0, "lsfg mult Off=0");
         check(PerfStats.effectiveFrameSkip("Off", "1") == 1, "skip kept when target Off");
-        check(PerfStats.effectiveFrameSkip("30", "1") == 0, "skip forced Off at 30");
-        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_60, "3") == 0, "skip forced Off at 60");
-        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_120, "1") == 0, "skip forced Off at 120");
+        check(PerfStats.effectiveFrameSkip("30", "1") == 1, "v0.17 skip kept at 30");
+        check(PerfStats.effectiveFrameSkip("45", "2") == 2, "v0.17 skip kept at 45");
+        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_60, "3") == 3, "v0.17 skip kept at 60");
+        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_90, "1") == 0, "skip forced Off at 90 LSFG");
+        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_120, "1") == 0, "skip forced Off at 120 LSFG");
+        check(PerfStats.isMaliLowPreset("Mali low-end"), "mali low preset");
+        check(!PerfStats.isMaliLowPreset("Balanced"), "balanced not mali low");
+        check("mali-low".equals(PerfStats.perfPresetJson("Mali low-end")), "preset json mali-low");
+        check("balanced".equals(PerfStats.perfPresetJson(null)), "preset json default balanced");
         check(PerfStats.TARGET_FPS_OPTIONS.length == 6
             && PerfStats.TARGET_FPS_OFF.equals(PerfStats.TARGET_FPS_OPTIONS[0]),
             "target options Off first");

@@ -1105,6 +1105,8 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 	m_picture_since_present |= show.new_picture;
 
 	bool skip_frame = false;
+	bool dup_skip = false;
+	bool manual_skip = false;
 	if (GSConfig.SkipDuplicateFrames)
 	{
 		bool is_unique_frame;
@@ -1124,7 +1126,7 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 		if (!is_unique_frame && m_skipped_duplicate_frames < MAX_SKIPPED_DUPLICATE_FRAMES)
 		{
 			m_skipped_duplicate_frames++;
-			skip_frame = true;
+			skip_frame = dup_skip = true;
 		}
 		else
 		{
@@ -1138,7 +1140,7 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 	if (!skip_frame)
 	{
 		m_manual_frameskip_phase = (m_manual_frameskip_phase + 1) % (GSGetManualFrameSkip() + 1);
-		skip_frame = m_manual_frameskip_phase != 0;
+		skip_frame = manual_skip = m_manual_frameskip_phase != 0;
 	}
 
 	// The presented-FPS cap thins what is left. Duplicate skipping and Frame Skip omit presentation only. A field the cap
@@ -1257,7 +1259,35 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 	// Skip presentation when running uncapped while vsync is on. ShouldSkipPresentingFrame()
 	// consumes the present-throttle credit when it answers "present", so it belongs last in
 	// this disjunction and nowhere else in the function — see its declaration.
-	if (skip_frame || skip_blank || g_gs_device->ShouldSkipPresentingFrame())
+	const bool throttle_skip = !skip_frame && !skip_blank &&
+		g_gs_device->ShouldSkipPresentingFrame();
+	// Tekken 5 Native v0.17 present-pipeline accounting: one
+	// greppable line per 300 fields naming exactly which stage
+	// dropped presents (duplicate/manual/cap/blank/throttle),
+	// so "guest 60, Presented 33" is diagnosable from COPY LOG
+	// instead of blamed on hardware.
+	{
+		static u32 s_fields = 0, s_presented = 0, s_dup = 0,
+			s_manual = 0, s_cap = 0, s_blank = 0, s_throttle = 0;
+		s_fields++;
+		if (dup_skip) s_dup++;
+		else if (manual_skip) s_manual++;
+		else if (m_fps_cap_present_skip) s_cap++;
+		else if (skip_blank) s_blank++;
+		else if (throttle_skip) s_throttle++;
+		else s_presented++;
+		if (s_fields >= 300)
+		{
+			Console.WriteLnFmt(
+				"@@PRESENT@@ fields={} presented={} dupSkip={} manualSkip={} capSkip={} blankSkip={} throttleSkip={} capMilliFps={} manualFrameSkip={}",
+				s_fields, s_presented, s_dup, s_manual, s_cap,
+				s_blank, s_throttle, GSGetMaxPresentMilliFps(),
+				GSGetManualFrameSkip());
+			s_fields = s_presented = s_dup = s_manual = s_cap =
+				s_blank = s_throttle = 0;
+		}
+	}
+	if (skip_frame || skip_blank || throttle_skip)
 	{
 		BeginPresentFrame(true);
 

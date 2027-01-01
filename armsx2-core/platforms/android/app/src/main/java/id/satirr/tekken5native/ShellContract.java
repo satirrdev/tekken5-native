@@ -115,4 +115,7 @@ public final class ShellContract {
         "id.satirr.tekken5native.LEFT_STICK_MODE";
     public static final String EXTRA_RIGHT_STICK_MODE =
         "id.satirr.tekken5native.RIGHT_STICK_MODE";
+    /** Performance preset (v0.17): "balanced" | "mali-low". */
+    public static final String EXTRA_PERF_PRESET =
+        "id.satirr.tekken5native.PERF_PRESET";
 }

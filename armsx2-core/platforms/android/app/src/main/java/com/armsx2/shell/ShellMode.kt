@@ -304,6 +304,10 @@ object ShellMode {
             val frameGenActive = frameGen &&
                 lsfgDllPath.isNotEmpty() &&
                 java.io.File(lsfgDllPath).isFile()
+            // v0.17 Mali low-end preset: cheapest safe GS levers
+            // (same set as the core lowEndPreset snapshot).
+            val maliLow = intent.getStringExtra(
+                ShellContract.EXTRA_PERF_PRESET) == "mali-low"
             // LSFG lives in the Vulkan present path only.
             val renderer = if (frameGenActive) "vulkan" else
                 intent.getStringExtra(ShellContract.EXTRA_RENDERER)
@@ -324,12 +328,11 @@ object ShellMode {
                     // Normal Speed 105% stays exactly as locked;
                     // Target FPS never touches NominalScalar.
                     nominalSpeedPercent = 105,
-                    // Explicit Target FPS forces frame skipping
-                    // Off (launcher already sends effective value;
-                    // enforced again here so no stale extra can
-                    // reintroduce the fight).
-                    frameSkip = if (targetFps == 30 || targetFps == 45 ||
-                        targetFps == 60 || frameGenActive) 0 else
+                    // v0.17: Target FPS 30/45/60 and the user's
+                    // frame skipping work together (cap = ceiling,
+                    // skipping = fewer presents). Only active
+                    // LSFG frame generation forces skipping Off.
+                    frameSkip = if (frameGenActive) 0 else
                         intent.getIntExtra(
                             ShellContract.EXTRA_FRAME_SKIP, 1,
                         ).coerceIn(0, 5),
@@ -361,9 +364,9 @@ object ShellMode {
                     // v0.13 vertical lines: PS2 texture filtering
                     // (2), not Bilinear Forced (1).
                     textureFiltering = 2, // PS2
-                    hwMipmap = true,
-                    accurateBlendingUnit = 1, // Basic (unchanged)
-                    texturePreloading = 2, // Full
+                    hwMipmap = !maliLow,
+                    accurateBlendingUnit = if (maliLow) 0 else 1,
+                    texturePreloading = if (maliLow) 1 else 2,
                     displayBilinear = 1, // Smooth
                     // v0.13 LSFG: only for 90/120, x2, target rate
                     // = target. Enabled even without a DLL so the
@@ -387,6 +390,10 @@ object ShellMode {
                     halfPixelOffset = 4, // Native
                     nativeScaling = 1,
                     textureInsideRt = 1,
+                    gpuPaletteConversion = false,
+                ),
+                display = g.display.copy(
+                    hwRov = false,
                 ),
                 output = g.output.copy(
                     renderer = renderer,
@@ -440,8 +447,10 @@ object ShellMode {
         shellPadLog(
             "@@SHELLPAD@@ apply-intent targetFps=$targetFps " +
                 "frameSkipEffective=" +
-                (if (targetFps != 0) 0 else
-                    intent.getIntExtra(ShellContract.EXTRA_FRAME_SKIP, 1)) +
+                intent.getIntExtra(ShellContract.EXTRA_FRAME_SKIP, 1) +
+                " perfPreset=" +
+                (intent.getStringExtra(ShellContract.EXTRA_PERF_PRESET)
+                    ?: "balanced") +
                 " fpsLimit=" +
                 (if (targetFps == 30 || targetFps == 45 ||
                     targetFps == 60) targetFps else 0) +
