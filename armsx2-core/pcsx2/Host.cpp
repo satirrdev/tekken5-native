@@ -39,6 +39,13 @@ namespace Host
 	static std::mutex s_secrets_settings_mutex;
 	static LayeredSettingsInterface s_layered_settings_interface;
 
+	// Tekken 5 Native v0.14 crash guard: base layer may not be
+	// installed yet (async native init); see GetBase* below.
+	static SettingsInterface* BaseLayerOrNull()
+	{
+		return s_layered_settings_interface.GetLayer(LayeredSettingsInterface::LAYER_BASE);
+	}
+
 	static constexpr u32 TRANSLATION_STRING_CACHE_SIZE = 4 * 1024 * 1024;
 	using TranslationStringMap = UnorderedStringMap<std::pair<u32, u32>>;
 	using TranslationStringContextMap = UnorderedStringMap<TranslationStringMap>;
@@ -236,15 +243,11 @@ SettingsInterface* Host::GetSettingsInterface()
 // used to dereference nullptr and SIGSEGV the :core process. Pre-init
 // reads return the default and writes are dropped; the shell
 // re-asserts its values once native is ready.
-static SettingsInterface* BaseLayerOrNull()
-{
-	return Host::GetSettingsInterface()->GetLayer(LayeredSettingsInterface::LAYER_BASE);
-}
 
 std::string Host::GetBaseStringSettingValue(const char* section, const char* key, const char* default_value /*= ""*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetStringValue(section, key, default_value)
 	             : std::string(default_value ? default_value : "");
 }
@@ -252,56 +255,56 @@ std::string Host::GetBaseStringSettingValue(const char* section, const char* key
 SmallString Host::GetBaseSmallStringSettingValue(const char* section, const char* key, const char* default_value /*= ""*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetSmallStringValue(section, key, default_value) : SmallString(default_value ? default_value : "");
 }
 
 TinyString Host::GetBaseTinyStringSettingValue(const char* section, const char* key, const char* default_value /*= ""*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetTinyStringValue(section, key, default_value) : TinyString(default_value ? default_value : "");
 }
 
 bool Host::GetBaseBoolSettingValue(const char* section, const char* key, bool default_value /*= false*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetBoolValue(section, key, default_value) : default_value;
 }
 
 int Host::GetBaseIntSettingValue(const char* section, const char* key, int default_value /*= 0*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetIntValue(section, key, default_value) : default_value;
 }
 
 uint Host::GetBaseUIntSettingValue(const char* section, const char* key, uint default_value /*= 0*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetUIntValue(section, key, default_value) : default_value;
 }
 
 float Host::GetBaseFloatSettingValue(const char* section, const char* key, float default_value /*= 0.0f*/)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetFloatValue(section, key, default_value) : default_value;
 }
 
 double Host::GetBaseDoubleSettingValue(const char* section, const char* key, double default_value /* = 0.0f */)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetDoubleValue(section, key, default_value) : default_value;
 }
 
 std::vector<std::string> Host::GetBaseStringListSetting(const char* section, const char* key)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer ? layer->GetStringList(section, key) : std::vector<std::string>{};
 }
 
@@ -350,21 +353,21 @@ void Host::SetBaseStringListSettingValue(const char* section, const char* key, c
 bool Host::AddBaseValueToStringList(const char* section, const char* key, const char* value)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer && layer->AddToStringList(section, key, value);
 }
 
 bool Host::RemoveBaseValueFromStringList(const char* section, const char* key, const char* value)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer && layer->RemoveFromStringList(section, key, value);
 }
 
 bool Host::ContainsBaseSettingValue(const char* section, const char* key)
 {
 	std::unique_lock lock(s_settings_mutex);
-	SettingsInterface* layer = BaseLayerOrNull();
+	SettingsInterface* layer = Host::BaseLayerOrNull();
 	return layer && layer->ContainsValue(section, key);
 }
 
