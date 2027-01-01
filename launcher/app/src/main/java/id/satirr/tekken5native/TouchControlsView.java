@@ -399,8 +399,9 @@ public class TouchControlsView extends View {
                 int id = ev.getPointerId(index);
                 float x = ev.getX(index), y = ev.getY(index);
                 String stick = stickAt(x, y);
-                if (stick != null) {
+                if (stick != null && !pointerStick.containsValue(stick)) {
                     pointerStick.put(id, stick);
+                    logStickGrab(stick, x, y);
                     // Double-tap the knob = hold L3/R3 while it stays down.
                     long now = ev.getEventTime();
                     if (stick.equals("L")) {
@@ -416,7 +417,22 @@ public class TouchControlsView extends View {
             }
             case MotionEvent.ACTION_MOVE:
                 for (int i = 0; i < ev.getPointerCount(); i++) {
-                    String stick = pointerStick.get(ev.getPointerId(i));
+                    int pid = ev.getPointerId(i);
+                    String stick = pointerStick.get(pid);
+                    if (stick == null) {
+                        // v0.16 drag-in grab: a finger that starts
+                        // outside the base and slides onto a stick
+                        // grabs it (previously only a touch-down
+                        // inside the base ever grabbed, so a thumb
+                        // landing wide of the left stick and sliding
+                        // in moved nothing). One pointer per stick.
+                        String at = stickAt(ev.getX(i), ev.getY(i));
+                        if (at != null && !pointerStick.containsValue(at)) {
+                            pointerStick.put(pid, at);
+                            stick = at;
+                            logStickGrab(at, ev.getX(i), ev.getY(i));
+                        }
+                    }
                     if (stick != null) moveStick(stick, ev.getX(i), ev.getY(i));
                 }
                 break;
@@ -450,7 +466,7 @@ public class TouchControlsView extends View {
 
     /** Which stick base (if any) a point grabs; generous grab radius. */
     String stickAt(float x, float y) {
-        float gl = leftBaseR * 1.35f, gr = rightBaseR * 1.35f;
+        float gl = leftBaseR * 1.6f, gr = rightBaseR * 1.6f;
         if (dist2(x, y, leftStickX, leftStickY) <= gl * gl) return "L";
         if (dist2(x, y, rightStickX, rightStickY) <= gr * gr) return "R";
         return null;
@@ -458,6 +474,23 @@ public class TouchControlsView extends View {
     static float dist2(float x, float y, float cx, float cy) {
         float dx = x - cx, dy = y - cy;
         return dx * dx + dy * dy;
+    }
+
+    private boolean loggedGrabL, loggedGrabR;
+    /** v0.16: prove in emulog that a finger actually grabbed each
+     *  stick (first grab per stick per view), so COPY LOG separates
+     *  "touch never grabbed" from "core/game ignored it". */
+    void logStickGrab(String stick, float x, float y) {
+        if (previewMode) return;
+        if (stick.equals("L")) { if (loggedGrabL) return; loggedGrabL = true; }
+        else { if (loggedGrabR) return; loggedGrabR = true; }
+        String line = "@@SHELLPAD@@ stick-grab " + stick
+            + " x=" + Math.round(x) + " y=" + Math.round(y)
+            + " view=" + getWidth() + "x" + getHeight()
+            + " leftCentre=" + Math.round(leftStickX) + "," + Math.round(leftStickY)
+            + " rightCentre=" + Math.round(rightStickX) + "," + Math.round(rightStickY);
+        try { kr.co.iefriends.pcsx2.NativeApp.emulog(line); }
+        catch (Throwable ignored) {}
     }
 
     void moveStick(String stick, float x, float y) {

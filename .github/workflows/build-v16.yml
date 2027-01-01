@@ -251,6 +251,19 @@ jobs:
           grep -qF 'rightMode = "analog"' armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/CorePadInput.java
           grep -qF 'leftStickMode: String = "analog"' "$SHELL"
           grep -qF 'rightStickMode: String = "analog"' "$SHELL"
+          # v0.16 left-stick-dead class: drag-in grab, re-emit held
+          # stick outputs past the merge de-dupe, per-direction log.
+          for pat in 'stick-grab' 'logStickGrab' 'drag-in grab'; do
+            grep -qF "$pat" armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/TouchControlsView.java \
+              || { echo "ERROR: TouchControlsView v0.16 missing: $pat"; exit 1; }
+          done
+          for pat in 'peakAxes' 'loggedAxisKeys' 're-emit held digital'; do
+            grep -qF "$pat" armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/CorePadInput.java \
+              || { echo "ERROR: CorePadInput v0.16 missing: $pat"; exit 1; }
+          done
+          grep -qF 'outputs.set(owner, 0, code, down, range, force = true)' \
+            armsx2-core/platforms/android/app/src/main/java/com/armsx2/ui/touch/TouchControls.kt \
+            || { echo "ERROR: shell stick force-emit missing"; exit 1; }
           echo "v0.16 verification OK"
 
       - name: Fetch shaderc third-party deps

@@ -45,8 +45,11 @@ public final class CorePadInput implements TouchControlsView.Listener {
     private final Set<Integer> prevDigitalL = new HashSet<>();
     private final Set<Integer> prevDigitalR = new HashSet<>();
     private boolean loggedFirstPress;
-    private boolean loggedFirstAxisL;
-    private boolean loggedFirstAxisR;
+    // v0.16: first-axis is logged per stick+mode+code, not once
+    // per stick - the user reported the left stick still dead in
+    // v0.15 and a single early line could not prove which
+    // directions/codes ever reached the core.
+    private final Set<String> loggedAxisKeys = new HashSet<>();
     // v0.15 ARMSX2 stick modes; v0.16 default is pure Analog on
     // both sticks (user instruction), with D-Pad / Face Buttons
     // still selectable in Settings. Tekken 5 may ignore pure
@@ -56,6 +59,8 @@ public final class CorePadInput implements TouchControlsView.Listener {
     // Last-input status for Diagnostics (read via ShellMode log).
     public static volatile String lastInput = "none yet";
     public static volatile String lastAxes = "LX 0.00 LY 0.00 RX 0.00 RY 0.00";
+    public static volatile String peakAxes = "LX 0.00 LY 0.00 RX 0.00 RY 0.00";
+    private float peakLX, peakLY, peakRX, peakRY;
     public static volatile String stickModes = "left=analog right=analog";
     public static volatile long inputEvents = 0;
 
@@ -65,7 +70,7 @@ public final class CorePadInput implements TouchControlsView.Listener {
         if (!l.equals(leftMode) || !r.equals(rightMode)) {
             releaseStick(true); releaseStick(false);
             leftMode = l; rightMode = r;
-            loggedFirstAxisL = false; loggedFirstAxisR = false;
+            loggedAxisKeys.clear();
         }
         stickModes = "left=" + leftMode + " right=" + rightMode;
     }
@@ -146,6 +151,12 @@ public final class CorePadInput implements TouchControlsView.Listener {
     @Override public void onAxesChanged(float lx, float ly, float rx, float ry) {
         lastAxes = String.format(java.util.Locale.US,
             "LX %.2f LY %.2f RX %.2f RY %.2f", lx, ly, rx, ry);
+        peakLX = Math.max(peakLX, Math.abs(lx));
+        peakLY = Math.max(peakLY, Math.abs(ly));
+        peakRX = Math.max(peakRX, Math.abs(rx));
+        peakRY = Math.max(peakRY, Math.abs(ry));
+        peakAxes = String.format(java.util.Locale.US,
+            "LX %.2f LY %.2f RX %.2f RY %.2f", peakLX, peakLY, peakRX, peakRY);
         processStick(true, lx, ly);
         processStick(false, rx, ry);
     }
@@ -158,7 +169,12 @@ public final class CorePadInput implements TouchControlsView.Listener {
             releaseDigital(left, owner);
             int[] vals = {half(x), half(-x), half(y), half(-y)};
             for (int i = 0; i < 4; i++) {
-                if (vals[i] == prevAxes[base + i]) continue;
+                // v0.16 re-emit: send every half-axis on every touch
+                // event, not only on change. A first emit dropped
+                // natively (VM/pad not ready, pad re-init) was
+                // swallowed by the merge-layer de-dupe and a held
+                // stick then never landed - the left-stick-dead
+                // class. shellPadSetOwner forces past the de-dupe.
                 prevAxes[base + i] = vals[i];
                 sendAxis(owner, AXIS_CODES[base + i], vals[i], left, mode, x, y);
             }
@@ -180,8 +196,11 @@ public final class CorePadInput implements TouchControlsView.Listener {
         if (x <= -0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_X : KeyEvent.KEYCODE_DPAD_LEFT);
         if (x >= 0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_DPAD_RIGHT);
         Set<Integer> prev = left ? prevDigitalL : prevDigitalR;
-        for (int code : next) if (!prev.contains(code)) sendDigital(owner, code, true, left, mode, x, y);
         for (int code : prev) if (!next.contains(code)) sendDigital(owner, code, false, left, mode, x, y);
+        // v0.16 re-emit held digital codes on every touch event
+        // (see analog branch): a dropped first press must not be
+        // de-duped away for the whole hold.
+        for (int code : next) sendDigital(owner, code, true, left, mode, x, y);
         prev.clear(); prev.addAll(next);
     }
 
@@ -205,9 +224,8 @@ public final class CorePadInput implements TouchControlsView.Listener {
 
     private void noteFirstAxis(boolean left, String mode, int code, int value, float x, float y) {
         if (value <= 0) return;
-        if (left && loggedFirstAxisL) return;
-        if (!left && loggedFirstAxisR) return;
-        if (left) loggedFirstAxisL = true; else loggedFirstAxisR = true;
+        String key = (left ? "L" : "R") + ":" + mode + ":" + code;
+        if (!loggedAxisKeys.add(key)) return;
         String line = "@@SHELLPAD@@ first-axis " + (left ? "L" : "R")
             + " mode=" + mode + " code=" + code + " value=" + value
             + String.format(java.util.Locale.US, " x=%.2f y=%.2f", x, y)

@@ -487,7 +487,11 @@ object TouchControls {
      *  mode releasing a code can never release the same code
      *  held by a finger on the overlay buttons. */
     fun shellPadSetOwner(owner: String, code: Int, down: Boolean, range: Int) {
-        outputs.set(owner, 0, code, down, range)
+        // v0.16: force past the de-dupe. The shell re-emits held
+        // stick outputs on every touch event; forcing means a
+        // first emit dropped natively (VM/pad not ready) cannot
+        // swallow a held stick for the whole hold.
+        outputs.set(owner, 0, code, down, range, force = true)
     }
 
     /**

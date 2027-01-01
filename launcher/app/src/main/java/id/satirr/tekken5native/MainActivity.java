@@ -1833,8 +1833,9 @@ public class MainActivity extends Activity {
          .append("Left stick mode " + prefs.getString("left_stick_mode", "Analog")
              + ", right stick mode " + prefs.getString("right_stick_mode", "Analog")
              + " (ARMSX2 pad settings, deadzone 0.05, AxisScale 1.33). "
-             + "Last stick values are in the @@SHELLPAD@@ first-axis / "
-             + "apply-native-defaults lines below. ")
+             + "Stick proof is in the @@SHELLPAD@@ stick-grab / "
+             + "first-axis (per direction and mode) / "
+             + "apply-native-defaults (peakAxes) lines below. ")
          .append("If buttons light up red but the game does not "
              + "react, check the @@SHELLPAD@@ lines below (extracted "
              + "from the whole emulog, not just its tail).\n");

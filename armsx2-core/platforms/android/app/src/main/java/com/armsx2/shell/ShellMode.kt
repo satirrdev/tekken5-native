@@ -541,6 +541,7 @@ object ShellMode {
                     "Pad2-8=None multitap=off touchPlayer=0 " +
                     "stickModes=" + CorePadInput.stickModes +
                     " lastAxes=" + CorePadInput.lastAxes +
+                    " peakAxes=" + CorePadInput.peakAxes +
                     " lastInput=" + CorePadInput.lastInput +
                     " events=" + CorePadInput.inputEvents +
                     " videoPlaying=$videoPlaying videoEnded=$videoEnded",
