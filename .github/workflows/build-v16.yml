@@ -237,7 +237,7 @@ jobs:
               '"Left stick mode", "left_stick_mode",' \
               'new String[]{"Analog", "D-Pad", "Face Buttons"}, "Analog"' \
               'new String[]{"Analog", "Face Buttons", "D-Pad"}, "Analog"' \
-              'Tekken 5 may ignore pure analog' \
+              'may ignore pure analog for character movement' \
               'static final String VERSION = "0.16"'; do
             grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.16 stick default missing: $pat"; exit 1; }
           done
