@@ -590,6 +590,23 @@ object ShellMode {
             runCatching {
                 val serial = NativeApp.getGameSerial()
                 val crc = NativeApp.getGameCRC()
+                // v0.14: never reloadPatches mid-boot when there is
+                // nothing to apply. v0.13 did this every Play even
+                // with cheats off/empty, racing the boot thread's
+                // own ApplySettings. Bundled names are still cached
+                // for the launcher menu.
+                if (!cheatsEnabled && cheatNames.isEmpty() &&
+                    bundledNames.isEmpty()) {
+                    shellPadLog(
+                        "@@SHELLPAD@@ cheats skipped nothing-to-apply" +
+                            " serial=$serial crc=$crc")
+                    cacheBundledPatchNames(serial)
+                    return@runCatching
+                }
+                if (token != sessionToken || !NativeApp.hasActiveVM()) {
+                    shellPadLog("@@SHELLPAD@@ cheats skipped session-ended")
+                    return@runCatching
+                }
                 val okCheats = NativeApp.setEnabledPatches(
                     true, cheatNames, cheatEnabledNames,
                     emptyArray(), serial, crc)
@@ -779,7 +796,15 @@ object ShellMode {
         root.bringToFront()
         setControlsVisible(false)
         videoPlaying = true
-        runCatching { NativeApp.setAudioMuted(true) }
+        // v0.14 hotfix: do NOT call NativeApp.setAudioMuted here.
+        // attachOverlay runs synchronously in onCreate, before the
+        // async native init installs the base settings layer;
+        // setAudioMuted -> Host::SetBaseBoolSettingValue dereferenced
+        // that null layer and SIGSEGV'd the :core process (v0.13
+        // Play -> black screen -> force close on the user's phone).
+        // The mute is already declared in config (applyIntent) and
+        // re-asserted in applyNativeDefaults once native is ready;
+        // the game makes no sound before boot anyway.
         videoWatchdog?.let { mainHandler.removeCallbacks(it) }
         val watchdog = Runnable { endVideo(token, "watchdog") }
         videoWatchdog = watchdog
@@ -867,7 +892,15 @@ object ShellMode {
         videoView = null
         videoSurface = null
         if (restoreAudio) {
-            runCatching { NativeApp.setAudioMuted(userMuted) }
+            // Gate on native readiness: an early tap-skip/player
+            // error can end the video before native init finishes,
+            // and setAudioMuted pre-init was the v0.13 crash.
+            // applyNativeDefaults re-asserts from videoEnded.
+            if (MainActivityRuntime.nativeReady.value) {
+                runCatching { NativeApp.setAudioMuted(userMuted) }
+            } else {
+                shellPadLog("@@SHELLPAD@@ startup-video unmute deferred native-not-ready")
+            }
             // Keep the persisted global in step so a later settings
             // reload cannot re-mute a game the video already freed.
             runCatching {

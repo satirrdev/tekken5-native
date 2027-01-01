@@ -6562,12 +6562,28 @@ static void AndroidWriteStagedGameIni(const std::string& serial, const std::stri
             return;
     }
 
-    // Shell mode strips even when nothing was staged (empty per-game
-    // overrides, serial mismatch): the stale INI on disk is exactly
-    // the thing that must not load. OpenGameIniForExport already
-    // clears the owned sections (Pad/Pad1..8 included since v0.13);
-    // ShellStripPadFromGameIni also drops InputProfileName, which
-    // lives in [EmuCore] among keys the staged entries may rewrite.
+    // Shell strip-only path (v0.14): nothing staged, so ONLY the
+    // pad sections + InputProfileName may be touched. The v0.13
+    // code reused OpenGameIniForExport here, which blanks every
+    // OWNED section (EmuCore/GS/SPU2/MemoryCards/DEV9/...) and
+    // deleted the whole per-game INI when nothing was rewritten -
+    // losing per-game overrides and leaving no game layer, which
+    // then forced a mid-boot ReloadGameSettings from the cheats
+    // reload. Strip surgically and preserve everything else.
+    if (shell && !staged) {
+        INISettingsInterface ini(path);
+        if (!ini.LoadForEdit())
+            return;
+        ShellStripPadFromGameIni(ini, path);
+        ini.RemoveEmptySections();
+        Error error;
+        if (!ini.SaveOrDelete(&error))
+            Console.ErrorFmt("@@SHELLPAD@@ strip-only save failed: {}", error.GetDescription());
+        Console.WriteLnFmt(
+            "@@SHELLPAD@@ game-ini-ready serial='{}' staged=false shell-strip=only",
+            serial);
+        return;
+    }
     std::unique_ptr<INISettingsInterface> ini = OpenGameIniForExport(path);
     if (!ini) return;
     if (staged) {

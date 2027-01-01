@@ -50,7 +50,7 @@ import com.armsx2.R;
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49;
-    static final String VERSION = "0.13";
+    static final String VERSION = "0.14";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -1494,6 +1494,8 @@ public class MainActivity extends Activity {
         s.append(coreLogExtract());
         s.append("\nINI FILES ON DISK (Pad sections)\n");
         s.append(iniPadSections());
+        s.append("\nLAST CRASH / SESSION LOG (v0.14 crash guard)\n");
+        s.append(crashLogTail());
         s.append("\nCORE LOG (logs/emulog.txt, tail, verbatim)\n");
         s.append(coreLogTail());
         return s.toString();
@@ -1568,6 +1570,64 @@ public class MainActivity extends Activity {
      * truncates this file when a game boots, so it is the last
      * session's log.
      */
+    /**
+     * v0.14 crash guard: newest crash-*.txt (Java/Kotlin) plus the
+     * session.log tail (stdout/stderr breadcrumbs, which survive a
+     * native crash) from the core logs folder, so a force close is
+     * never silent in COPY LOG again.
+     */
+    String crashLogTail() {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return "Core data folder unavailable.\n";
+            File dir = new File(ext, "logs");
+            StringBuilder out = new StringBuilder();
+            File newest = null;
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.getName().startsWith("crash-")
+                            && f.getName().endsWith(".txt")
+                            && (newest == null
+                                || f.lastModified() > newest.lastModified()))
+                        newest = f;
+                }
+            }
+            if (newest != null) {
+                out.append("Newest crash file: ").append(newest.getName())
+                   .append('\n').append(readTail(newest, 8 * 1024));
+            } else {
+                out.append("No Java crash file recorded.\n");
+            }
+            File session = new File(dir, "session.log");
+            if (session.isFile() && session.length() > 0) {
+                out.append("session.log tail:\n")
+                   .append(readTail(session, 8 * 1024));
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return "Could not read crash logs: " + e.getMessage() + "\n";
+        }
+    }
+
+    String readTail(File log, int cap) throws Exception {
+        long len = log.length();
+        byte[] data;
+        try (RandomAccessFile raf = new RandomAccessFile(log, "r")) {
+            long from = Math.max(0, len - cap);
+            raf.seek(from);
+            data = new byte[(int) (len - from)];
+            raf.readFully(data);
+        }
+        String text = new String(data, "UTF-8");
+        if (len > cap) {
+            int nl = text.indexOf('\n');
+            text = "[... earlier lines omitted ...]\n"
+                + (nl >= 0 ? text.substring(nl + 1) : text);
+        }
+        return text.endsWith("\n") ? text : text + "\n";
+    }
+
     String coreLogTail() {
         try {
             File ext = getExternalFilesDir(null);

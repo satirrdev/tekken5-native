@@ -47,11 +47,11 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.13** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.14** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 13 / versionName 0.13,
+`id.satirr.tekken5native`, versionCode 14 / versionName 0.14,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot
@@ -60,7 +60,7 @@ aspect ratio / exit fix / Target FPS / pad-layer strip /
 frontend-audio gates / vertical-line fixes present in source), and uploads two
 artifacts: the APK and the GPL source package.
 
-## Locked defaults (v0.13)
+## Locked defaults (v0.14)
 
 The user's own settings are the defaults, applied on every Play:
 Vulkan renderer, 1x upscale (options 0.25x-8x in Settings), frame
@@ -68,11 +68,11 @@ skipping 1 (Off-5 in Settings), Stretch aspect ratio (16:9 / 4:3 /
 Auto in Settings), EE cycle rate -3 / cycle skip 3, MTVU on, VU1
 instant on, fast CDVD off, frame limiter on at 105%, turbo 2.0,
 slow-motion 1.0, host VSync off, PS2 texture filtering
-(v0.13; forced bilinear caused vertical lines), HW mipmapping
+(v0.14; forced bilinear caused vertical lines), HW mipmapping
 on, trilinear/anisotropy off, accurate
 blending Basic, texture preloading Full, display bilinear Smooth,
 widescreen/no-interlacing patches off, FMV aspect off, StretchY
-100. v0.13 also locks the vertical-line fixes (GameDB game fixes
+100. v0.14 also locks the vertical-line fixes (GameDB game fixes
 on, manual user hacks off, Align Sprite on, Half Pixel Offset
 Native, Native Scaling 1, Texture Inside RT 1), strips any
 per-game Pad sections / InputProfileName so port 1 is always
