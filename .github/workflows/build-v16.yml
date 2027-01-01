@@ -1,4 +1,4 @@
-name: Build Tekken 5 Native v0.15 (our launcher + ARMSX2 core)
+name: Build Tekken 5 Native v0.16 (our launcher + ARMSX2 core)
 
 on:
   push:
@@ -59,7 +59,7 @@ jobs:
           grep -n '"fast_boot", true' \
             armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
 
-      - name: Verify v0.15 defaults, frame skipping, upscale, aspect, startup video, exit fix
+      - name: Verify v0.16 defaults, frame skipping, upscale, aspect, startup video, exit fix
         run: |
           SHELL=armsx2-core/platforms/android/app/src/main/java/com/armsx2/shell/ShellMode.kt
           MAIN=armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
@@ -103,7 +103,7 @@ jobs:
           grep -q 'shellExited' "$SHELL"
           grep -q 'shouldIgnoreLaunch' "$RUNTIME"
           # Startup video asset present; NO separate video activity
-          # (v0.15 preloads inside the core activity).
+          # (v0.16 preloads inside the core activity).
           test -f armsx2-core/platforms/android/app/src/main/assets/startup.mp4
           if grep -rq 'StartupVideoActivity' \
               launcher/app/src/main \
@@ -114,55 +114,55 @@ jobs:
           # Launcher tree and app-module copy stay in sync.
           diff -rq launcher/app/src/main/java/id/satirr/tekken5native \
             armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native
-          # v0.15: input fix, layout editor, resolution presets.
+          # v0.16: input fix, layout editor, resolution presets.
           for pat in '"Pad1", "Type", "string", "DualShock2"' \
               '"MultitapPort1", "bool", "false"' \
               '"hwScaler", "screenResOverride"' 'screenResOverride = outputResolution'; do
-            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.16 missing: $pat"; exit 1; }
           done
           for pat in '"Edit button layout"' '"Resolution"' \
               'EXTRA_CTL_LAYOUT' 'EXTRA_OUTPUT_RESOLUTION' \
               'resolution_preset' 'showLayoutEditor'; do
-            grep -qF "$pat" "$MAIN" || { echo "ERROR: launcher v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: launcher v0.16 missing: $pat"; exit 1; }
           done
           grep -q 'shellPadSet' \
             armsx2-core/platforms/android/app/src/main/java/com/armsx2/ui/touch/TouchControls.kt
           grep -q 'RES_NATIVE_DEVICE' \
             armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/PerfStats.java
           test -f launcher/app/src/main/java/id/satirr/tekken5native/ControlLayout.java
-          # v0.15 A: DualShock GAME/INPUT layer strip + gates + re-assert.
+          # v0.16 A: DualShock GAME/INPUT layer strip + gates + re-assert.
           NATIVE_CPP=armsx2-core/platforms/android/app/src/main/cpp/native-lib.cpp
           RUNTIME_KT=armsx2-core/platforms/android/app/src/main/java/com/armsx2/runtime/MainActivityRuntime.kt
           for pat in '"Pad", "Pad1", "Pad2"' '"Pad5", "Pad6", "Pad7", "Pad8"' \
               'ShellStripPadFromGameIni' 'InputProfileName' \
               '@@SHELLPAD@@ strip-game-ini' 'setShellMode'; do
-            grep -qF "$pat" "$NATIVE_CPP" || { echo "ERROR: native v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$NATIVE_CPP" || { echo "ERROR: native v0.16 missing: $pat"; exit 1; }
           done
           for pat in 'autoProgressiveScan = false' '"autoProgressiveScan"' \
               'stopFrontendAudio' 'shellPadLog' 'EXTRA_STARTUP_VIDEO' \
               'attachVideoOverlay' 'EXTRA_TARGET_FPS'; do
-            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.16 missing: $pat"; exit 1; }
           done
           for pat in 'startShellPadReassert' 'shellReassertHeld' \
               'ShellMode.active' 'stopFrontendAudio'; do
-            grep -qF "$pat" "$RUNTIME_KT" || { echo "ERROR: runtime v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$RUNTIME_KT" || { echo "ERROR: runtime v0.16 missing: $pat"; exit 1; }
           done
           grep -q 'fun reassertHeld' \
             armsx2-core/platforms/android/app/src/main/java/com/armsx2/input/PadOutputs.kt
           grep -q 'Emit a release for everything held' \
             armsx2-core/platforms/android/app/src/main/java/com/armsx2/input/PadOutputs.kt
-          # v0.15 B: Target FPS mapping + LSFG.
+          # v0.16 B: Target FPS mapping + LSFG.
           for pat in 'targetFpsValue' 'TARGET_FPS_90' 'effectiveFrameSkip' \
               'Experimental Frame Generation'; do
             grep -qF "$pat" \
               armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/PerfStats.java \
-              || { echo "ERROR: PerfStats v0.15 missing: $pat"; exit 1; }
+              || { echo "ERROR: PerfStats v0.16 missing: $pat"; exit 1; }
           done
           for pat in 'fpsLimit = if (targetFps == 30 || targetFps == 45 ||' 'lsfgEnabled = frameGen' \
               'lsfgMultiplier = if (frameGen) 2' 'nominalSpeedPercent = 105'; do
             grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode target-fps missing: $pat"; exit 1; }
           done
-          # v0.15 C: frontend audio gates.
+          # v0.16 C: frontend audio gates.
           for f in LibraryMusic PauseMusic MenuSfx; do
             grep -q 'ShellMode.active' \
               "armsx2-core/platforms/android/app/src/main/java/com/armsx2/$f.kt" \
@@ -172,14 +172,14 @@ jobs:
             armsx2-core/platforms/android/app/src/main/java/com/armsx2/ui/ps2/Ps2Music.kt
           grep -q 'ShellMode.active' \
             armsx2-core/platforms/android/app/src/main/java/com/armsx2/ui/ps2/Ps2Sounds.kt
-          # v0.15 D: vertical-line locked values.
+          # v0.16 D: vertical-line locked values.
           for pat in 'textureFiltering = 2' 'alignSprite = true' \
               'halfPixelOffset = 4' 'nativeScaling = 1' \
               'textureInsideRt = 1' 'manualUserHacks = false' \
               'enableGameFixes = true' 'accurateBlendingUnit = 1'; do
             grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode D missing: $pat"; exit 1; }
           done
-          # v0.15 cheats: real PNACH wiring, no fake toggles.
+          # v0.16 cheats: real PNACH wiring, no fake toggles.
           for pat in 'EXTRA_CHEATS_ENABLED' 'EXTRA_CHEAT_ENABLED_NAMES' \
               'Import .pnach cheat file' 'setCheatEnabled' \
               'Enable cheats (applies on Play)'; do
@@ -193,13 +193,13 @@ jobs:
             echo "ERROR: fake cheat toggles still present"; exit 1
           fi
           test -f launcher/app/src/main/java/id/satirr/tekken5native/Cheats.java
-          # v0.15 hotfix: pre-init setAudioMuted crash class closed.
+          # v0.16 hotfix: pre-init setAudioMuted crash class closed.
           if grep -q 'setAudioMuted(true)' "$SHELL"; then
             echo "ERROR: pre-init setAudioMuted(true) back in ShellMode"; exit 1
           fi
           for pat in 'nativeReady.value' 'cheats skipped nothing-to-apply' \
               'unmute deferred native-not-ready'; do
-            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.16 missing: $pat"; exit 1; }
           done
           grep -q 'BaseLayerOrNull' armsx2-core/pcsx2/Host.cpp \
             || { echo "ERROR: Host base-layer null guard missing"; exit 1; }
@@ -212,26 +212,46 @@ jobs:
             || { echo "ERROR: Diagnostics crash guard missing"; exit 1; }
           for pat in 'Import custom driver (.zip)' 'graphics_driver_id' \
               'migrateV014Renderer' 'armsx2.driver' 'Graphics Driver'; do
-            grep -qF "$pat" "$MAIN" || { echo "ERROR: driver v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: driver v0.16 missing: $pat"; exit 1; }
           done
-          # v0.15 stick modes (ARMSX2 pad settings) + Target FPS.
+          # v0.16 stick modes (ARMSX2 pad settings) + Target FPS.
           for pat in 'EXTRA_LEFT_STICK_MODE' 'EXTRA_RIGHT_STICK_MODE' \
               '"Left stick mode"' '"Right stick mode"' 'stickModeValue'; do
             grep -qF "$pat" "$MAIN" || { echo "ERROR: stick mode launcher missing: $pat"; exit 1; }
           done
           for pat in 'setStickModes' 'shell-stick-l' 'first-axis' 'lastAxes'; do
             grep -qF "$pat" armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/CorePadInput.java \
-              || { echo "ERROR: CorePadInput v0.15 missing: $pat"; exit 1; }
+              || { echo "ERROR: CorePadInput v0.16 missing: $pat"; exit 1; }
           done
           grep -q 'shellPadSetOwner' armsx2-core/platforms/android/app/src/main/java/com/armsx2/ui/touch/TouchControls.kt
           grep -q 'DEADZONE = 0.05f' armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/PadMapping.java
           for pat in 'setLeftStickMode' 'setRightStickMode' 'setStickDeadzone' \
               'target-fps-effective' 'setFpsCap(effFpsLimit)'; do
-            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.15 missing: $pat"; exit 1; }
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode v0.16 missing: $pat"; exit 1; }
           done
           grep -q 'GetPresentedFPS' armsx2-core/pcsx2/PerformanceMetrics.cpp
           grep -q 'Presented:' armsx2-core/pcsx2/ImGui/ImGuiOverlays.cpp
-          echo "v0.15 verification OK"
+          # v0.16: pure Analog default on both sticks + migration.
+          for pat in 'migrateV016StickModes' 'v016_stick_modes_migrated' \
+              'left_stick_mode_explicit' 'right_stick_mode_explicit' \
+              '"Left stick mode", "left_stick_mode",' \
+              'new String[]{"Analog", "D-Pad", "Face Buttons"}, "Analog"' \
+              'new String[]{"Analog", "Face Buttons", "D-Pad"}, "Analog"' \
+              'Tekken 5 may ignore pure analog' \
+              'static final String VERSION = "0.16"'; do
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.16 stick default missing: $pat"; exit 1; }
+          done
+          if grep -qF 'getString("left_stick_mode", "D-Pad")' "$MAIN"; then
+            echo "ERROR: old left D-Pad default still present"; exit 1
+          fi
+          if grep -qF 'getString("right_stick_mode", "Face Buttons")' "$MAIN"; then
+            echo "ERROR: old right Face Buttons default still present"; exit 1
+          fi
+          grep -qF 'leftMode = "analog"' armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/CorePadInput.java
+          grep -qF 'rightMode = "analog"' armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/CorePadInput.java
+          grep -qF 'leftStickMode: String = "analog"' "$SHELL"
+          grep -qF 'rightStickMode: String = "analog"' "$SHELL"
+          echo "v0.16 verification OK"
 
       - name: Fetch shaderc third-party deps
         working-directory: armsx2-core/platforms/android
@@ -262,8 +282,8 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon :app:assemblePlayRelease \
             -Parmsx2.applicationId=id.satirr.tekken5native \
-            -Parmsx2.versionCode=15 \
-            -Parmsx2.versionName=0.15 \
+            -Parmsx2.versionCode=16 \
+            -Parmsx2.versionName=0.16 \
             "-Parmsx2.appLabel=Tekken 5 Native" \
             -Parmsx2.lto=off \
             -Parmsx2.commit=6812270467 \
@@ -273,41 +293,41 @@ jobs:
         run: |
           APK=$(find armsx2-core/platforms/android/app/build/outputs/apk -name '*.apk' | head -1)
           echo "Built: $APK"
-          cp "$APK" tekken5-native-launcher-v0.15.apk
-          ls -lh tekken5-native-launcher-v0.15.apk
-          sha256sum tekken5-native-launcher-v0.15.apk
-          unzip -l tekken5-native-launcher-v0.15.apk | grep -E '\.so$' | head -20
+          cp "$APK" tekken5-native-launcher-v0.16.apk
+          ls -lh tekken5-native-launcher-v0.16.apk
+          sha256sum tekken5-native-launcher-v0.16.apk
+          unzip -l tekken5-native-launcher-v0.16.apk | grep -E '\.so$' | head -20
           # Core library present, old in-house engine absent.
-          unzip -l tekken5-native-launcher-v0.15.apk | grep -q 'lib/arm64-v8a/libemucore.so' \
+          unzip -l tekken5-native-launcher-v0.16.apk | grep -q 'lib/arm64-v8a/libemucore.so' \
             || { echo "ERROR: libemucore.so missing"; exit 1; }
-          if unzip -l tekken5-native-launcher-v0.15.apk | grep -q libtekken5runtime; then
+          if unzip -l tekken5-native-launcher-v0.16.apk | grep -q libtekken5runtime; then
             echo "ERROR: old engine libtekken5runtime.so present"; exit 1
           fi
           # Built-in OpenPS2BIOS + its license present.
-          unzip -l tekken5-native-launcher-v0.15.apk | grep -q 'assets/bios/OpenPS2BIOS-0.8.bin' \
+          unzip -l tekken5-native-launcher-v0.16.apk | grep -q 'assets/bios/OpenPS2BIOS-0.8.bin' \
             || { echo "ERROR: OpenPS2BIOS missing"; exit 1; }
-          unzip -l tekken5-native-launcher-v0.15.apk | grep -q 'assets/licenses/OpenPS2BIOS-LICENSE.txt' \
+          unzip -l tekken5-native-launcher-v0.16.apk | grep -q 'assets/licenses/OpenPS2BIOS-LICENSE.txt' \
             || { echo "ERROR: OpenPS2BIOS license missing"; exit 1; }
           # Startup video present.
-          unzip -l tekken5-native-launcher-v0.15.apk | grep -q 'assets/startup.mp4' \
+          unzip -l tekken5-native-launcher-v0.16.apk | grep -q 'assets/startup.mp4' \
             || { echo "ERROR: startup.mp4 missing"; exit 1; }
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
-          "$AAPT" dump badging tekken5-native-launcher-v0.15.apk | head -5
+          "$AAPT" dump badging tekken5-native-launcher-v0.16.apk | head -5
           # Entry point must be OUR launcher, not the ARMSX2 frontend.
-          "$AAPT" dump badging tekken5-native-launcher-v0.15.apk \
+          "$AAPT" dump badging tekken5-native-launcher-v0.16.apk \
             | grep -q "launchable-activity: name='id.satirr.tekken5native.MainActivity'" \
             || { echo "ERROR: launchable activity is not our launcher"; exit 1; }
-          "$AAPT" dump badging tekken5-native-launcher-v0.15.apk \
-            | grep -q "versionCode='15'" \
-            || { echo "ERROR: versionCode is not 15"; exit 1; }
-          "$AAPT" dump permissions tekken5-native-launcher-v0.15.apk || true
-          if "$AAPT" dump permissions tekken5-native-launcher-v0.15.apk | grep -q INTERNET; then
+          "$AAPT" dump badging tekken5-native-launcher-v0.16.apk \
+            | grep -q "versionCode='16'" \
+            || { echo "ERROR: versionCode is not 16"; exit 1; }
+          "$AAPT" dump permissions tekken5-native-launcher-v0.16.apk || true
+          if "$AAPT" dump permissions tekken5-native-launcher-v0.16.apk | grep -q INTERNET; then
             echo "ERROR: INTERNET permission present"; exit 1
           fi
 
           # Signing certificate must be the stable project key, never an ephemeral debug key.
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
-          "$APKSIGNER" verify --print-certs tekken5-native-launcher-v0.15.apk | tee /tmp/certs.txt
+          "$APKSIGNER" verify --print-certs tekken5-native-launcher-v0.16.apk | tee /tmp/certs.txt
           grep -qi "e16b76e39c66f18ae82ef85e18ff7767752e651302e032e40205a6176dc3c557" /tmp/certs.txt \
             || { echo "ERROR: signing certificate is not the stable project key"; exit 1; }
           echo "APK verification OK"
@@ -320,13 +340,13 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tekken5-native-launcher-v0.15
-          path: tekken5-native-launcher-v0.15.apk
+          name: tekken5-native-launcher-v0.16
+          path: tekken5-native-launcher-v0.16.apk
           if-no-files-found: error
 
       - name: Upload GPL source artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tekken5-native-v0.15-source
-          path: tekken5-native-v0.15-source.tar.gz
+          name: tekken5-native-v0.16-source
+          path: tekken5-native-v0.16-source.tar.gz
           if-no-files-found: warn

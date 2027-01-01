@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.13 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.16 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -50,7 +50,7 @@ import com.armsx2.R;
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
-    static final String VERSION = "0.15";
+    static final String VERSION = "0.16";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
         migrateV010Defaults();
         migrateV012Defaults();
         migrateV014Renderer();
+        migrateV016StickModes();
         buildHome();
     }
 
@@ -186,6 +187,30 @@ public class MainActivity extends Activity {
         if ("Vulkan".equals(prefs.getString("renderer", null)))
             ed.putString("renderer", "Auto");
         ed.putBoolean("v014_renderer_migrated", true);
+        ed.apply();
+    }
+
+    /**
+     * v0.16: both sticks default to pure Analog (user instruction
+     * 1 Jan: "defaultnya mode analog murni"), replacing the v0.15
+     * D-Pad / Face Buttons defaults. In v0.15 the stick-mode keys
+     * were only ever written by an explicit Settings spinner choice
+     * (the spinner's initial callback does not write), so an absent
+     * key means "never chose" and migrates to Analog, while a
+     * stored value is an explicit choice: it is kept and marked
+     * explicit. Choices made from v0.16 on are marked explicit by
+     * the spinner onChange handlers in Settings.
+     */
+    void migrateV016StickModes() {
+        if (prefs.getBoolean("v016_stick_modes_migrated", false)) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        for (String key : new String[]{"left_stick_mode", "right_stick_mode"}) {
+            if (prefs.contains(key))
+                ed.putBoolean(key + "_explicit", true);
+            else
+                ed.putString(key, "Analog");
+        }
+        ed.putBoolean("v016_stick_modes_migrated", true);
         ed.apply();
     }
 
@@ -601,8 +626,8 @@ public class MainActivity extends Activity {
             + " \u00B7 Mute " + (prefs.getBoolean("mute", false) ? "on" : "off")
             + " \u00B7 Cheats " + (prefs.getBoolean("cheats_enabled", false)
                 ? "on (" + cheatEnabledNames().size() + " enabled)" : "off")
-            + " \u00B7 Left stick " + prefs.getString("left_stick_mode", "D-Pad")
-            + " \u00B7 Right stick " + prefs.getString("right_stick_mode", "Face Buttons")
+            + " \u00B7 Left stick " + prefs.getString("left_stick_mode", "Analog")
+            + " \u00B7 Right stick " + prefs.getString("right_stick_mode", "Analog")
             + " \u00B7 BIOS " + prefs.getString("bios_source", "openps2bios");
     }
 
@@ -679,12 +704,12 @@ public class MainActivity extends Activity {
         i.putExtra(ShellContract.EXTRA_CTL_SIZE, prefs.getInt("ctl_size", 100));
         i.putExtra(ShellContract.EXTRA_CTL_OPACITY,
             prefs.getInt("ctl_opacity", 60));
-        // v0.15 ARMSX2 stick modes (defaults: left D-Pad for
-        // movement, right Face Buttons for attacks).
+        // v0.16 ARMSX2 stick modes (default: pure Analog on both
+        // sticks; D-Pad / Face Buttons remain selectable).
         i.putExtra(ShellContract.EXTRA_LEFT_STICK_MODE,
-            stickModeValue(prefs.getString("left_stick_mode", "D-Pad")));
+            stickModeValue(prefs.getString("left_stick_mode", "Analog")));
         i.putExtra(ShellContract.EXTRA_RIGHT_STICK_MODE,
-            stickModeValue(prefs.getString("right_stick_mode", "Face Buttons")));
+            stickModeValue(prefs.getString("right_stick_mode", "Analog")));
         // Unique per Play press: lets the core distinguish this fresh
         // session from Android restoring the previous session's
         // intent after Exit (which must not boot the game again).
@@ -1608,16 +1633,20 @@ public class MainActivity extends Activity {
         touchPreview.setBackground(bg(0xFF0A0A0C, 4, 0xFF2A2A2E));
         ctl.addView(touchPreview);
         spinnerRow(ctl, "Left stick mode", "left_stick_mode",
-            new String[]{"D-Pad", "Analog", "Face Buttons"}, "D-Pad");
+            new String[]{"Analog", "D-Pad", "Face Buttons"}, "Analog",
+            () -> prefs.edit().putBoolean("left_stick_mode_explicit", true).apply());
         spinnerRow(ctl, "Right stick mode", "right_stick_mode",
-            new String[]{"Face Buttons", "Analog", "D-Pad"}, "Face Buttons");
+            new String[]{"Analog", "Face Buttons", "D-Pad"}, "Analog",
+            () -> prefs.edit().putBoolean("right_stick_mode_explicit", true).apply());
         TextView stickNote = tv("Stick modes use the ARMSX2 pad "
             + "settings: D-Pad sends D-pad directions past half "
             + "travel, Face Buttons sends Triangle/Circle/Cross/"
-            + "Square, Analog sends the true analog axes. Tekken 5 "
-            + "reads movement from the D-pad, so Left = D-Pad "
-            + "(default) moves the character; Right = Face Buttons "
-            + "(default) attacks. Deadzone 0.05, AxisScale 1.33, "
+            + "Square, Analog sends the true analog axes. Both "
+            + "sticks default to Analog (pure analog). Note: Tekken 5 "
+            + "may ignore pure analog for character movement - if a "
+            + "stick does not move anything, switch Left to D-Pad "
+            + "(movement) or Right to Face Buttons (attacks). "
+            + "Deadzone 0.05, AxisScale 1.33, "
             + "Pad1 DualShock2 - the ARMSX2 pad defaults.",
             13, 0xFFBBBBBB, false);
         stickNote.setPadding(0, dp(4), 0, dp(6));
@@ -1801,8 +1830,8 @@ public class MainActivity extends Activity {
          .append("), port 1 forced to DualShock2, multitap off, "
              + "per-game Pad sections and InputProfileName stripped "
              + "every Play. ")
-         .append("Left stick mode " + prefs.getString("left_stick_mode", "D-Pad")
-             + ", right stick mode " + prefs.getString("right_stick_mode", "Face Buttons")
+         .append("Left stick mode " + prefs.getString("left_stick_mode", "Analog")
+             + ", right stick mode " + prefs.getString("right_stick_mode", "Analog")
              + " (ARMSX2 pad settings, deadzone 0.05, AxisScale 1.33). "
              + "Last stick values are in the @@SHELLPAD@@ first-axis / "
              + "apply-native-defaults lines below. ")

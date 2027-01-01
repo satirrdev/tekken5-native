@@ -109,8 +109,8 @@ public final class ShellContract {
     public static final String EXTRA_BUNDLED_PATCH_ENABLED_NAMES =
         "id.satirr.tekken5native.BUNDLED_PATCH_ENABLED_NAMES";
     /** Stick modes (v0.15, ARMSX2 pad settings): "analog" |
-     *  "dpad" | "face" per stick. Defaults left=dpad (Tekken
-     *  movement is read from the D-pad), right=face (attacks). */
+     *  "dpad" | "face" per stick. v0.16 default: pure analog on
+     *  both sticks (D-Pad / Face Buttons remain selectable). */
     public static final String EXTRA_LEFT_STICK_MODE =
         "id.satirr.tekken5native.LEFT_STICK_MODE";
     public static final String EXTRA_RIGHT_STICK_MODE =

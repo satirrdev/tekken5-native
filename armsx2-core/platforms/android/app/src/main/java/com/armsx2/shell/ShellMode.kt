@@ -93,8 +93,8 @@ object ShellMode {
     @Volatile private var ctlSize: Int = 100
     @Volatile private var ctlOpacity: Int = 60
     // v0.15 ARMSX2 stick modes for the shell overlay.
-    @Volatile private var leftStickMode: String = "dpad"
-    @Volatile private var rightStickMode: String = "face"
+    @Volatile private var leftStickMode: String = "analog"
+    @Volatile private var rightStickMode: String = "analog"
     @Volatile private var outputResolution: String = "auto"
     private var controlsView: TouchControlsView? = null
     private var pauseButton: Button? = null
@@ -241,10 +241,10 @@ object ShellMode {
         ctlOpacity = intent.getIntExtra(ShellContract.EXTRA_CTL_OPACITY, 60)
         leftStickMode = intent.getStringExtra(
             ShellContract.EXTRA_LEFT_STICK_MODE)
-            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "dpad"
+            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "analog"
         rightStickMode = intent.getStringExtra(
             ShellContract.EXTRA_RIGHT_STICK_MODE)
-            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "face"
+            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "analog"
         // Mirror into the real ARMSX2 pad settings (the user's
         // request: use ARMSX2 pad settings) + ARMSX2 deadzone
         // default 0.05 on both sticks.

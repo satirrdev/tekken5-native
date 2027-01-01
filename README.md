@@ -29,7 +29,7 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
   shell tree (landscape menu, DualShock 2 touch overlay, English
   Settings/Diagnostics).
 - `gpl/` — GPL-3.0 license text, attribution, removed-components note.
-- `.github/workflows/build-v13.yml` — GitHub Actions CI that builds
+- `.github/workflows/build-v16.yml` — GitHub Actions CI that builds
   the APK and the GPL corresponding-source package.
 
 ## BIOS and game data
@@ -47,11 +47,11 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.14** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.16** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 14 / versionName 0.14,
+`id.satirr.tekken5native`, versionCode 16 / versionName 0.16,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot
@@ -60,7 +60,7 @@ aspect ratio / exit fix / Target FPS / pad-layer strip /
 frontend-audio gates / vertical-line fixes present in source), and uploads two
 artifacts: the APK and the GPL source package.
 
-## Locked defaults (v0.14)
+## Locked defaults (v0.16)
 
 The user's own settings are the defaults, applied on every Play:
 Vulkan renderer, 1x upscale (options 0.25x-8x in Settings), frame
@@ -81,7 +81,7 @@ mode. Settings gains Target FPS (Off / 30 / 45 / 60 Native /
 90 / 120 Experimental Frame Generation; 90/120 use the core's
 LSFG x2 on Vulkan and need your own imported Lossless.dll, a
 supported GPU - stock Mali drivers are not supported - and a
-90/120 Hz panel). The startup video preloads over the booting
+90/120 Hz panel). Both analog sticks default to pure Analog mode (v0.16; D-Pad / Face Buttons stick modes remain selectable in Settings, and Tekken 5 may ignore pure analog for movement). The startup video preloads over the booting
 game (tap to skip, game muted until it ends, toggle in
 Settings), and Exit returns to the launcher. The Cheats menu is
 wired to the core PNACH system: import your own .pnach files,

@@ -47,22 +47,21 @@ public final class CorePadInput implements TouchControlsView.Listener {
     private boolean loggedFirstPress;
     private boolean loggedFirstAxisL;
     private boolean loggedFirstAxisR;
-    // v0.15 ARMSX2 stick modes: Tekken 5 reads movement from the
-    // D-pad, so pure analog bytes reach the pad but do not move
-    // the character (user v0.14: D-pad works, sticks do not).
-    // Defaults mirror the ARMSX2 fighting-game pad preset:
-    // left stick = D-Pad, right stick = Face buttons.
-    private String leftMode = "dpad";
-    private String rightMode = "face";
+    // v0.15 ARMSX2 stick modes; v0.16 default is pure Analog on
+    // both sticks (user instruction), with D-Pad / Face Buttons
+    // still selectable in Settings. Tekken 5 may ignore pure
+    // analog for movement - the Settings note says so.
+    private String leftMode = "analog";
+    private String rightMode = "analog";
     // Last-input status for Diagnostics (read via ShellMode log).
     public static volatile String lastInput = "none yet";
     public static volatile String lastAxes = "LX 0.00 LY 0.00 RX 0.00 RY 0.00";
-    public static volatile String stickModes = "left=dpad right=face";
+    public static volatile String stickModes = "left=analog right=analog";
     public static volatile long inputEvents = 0;
 
     public void setStickModes(String left, String right) {
-        String l = normMode(left, "dpad");
-        String r = normMode(right, "face");
+        String l = normMode(left, "analog");
+        String r = normMode(right, "analog");
         if (!l.equals(leftMode) || !r.equals(rightMode)) {
             releaseStick(true); releaseStick(false);
             leftMode = l; rightMode = r;
