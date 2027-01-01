@@ -74,7 +74,7 @@ public class PadMappingTest {
         // Stick values: centre, deadzone, full deflection, clamp, diagonal.
         float[] v = PadMapping.stickValues(0f, 0f, 100f);
         check("stick centre", v[0] == 0f && v[1] == 0f, Arrays.toString(v));
-        v = PadMapping.stickValues(10f, 0f, 100f); // inside 0.12 deadzone
+        v = PadMapping.stickValues(4f, 0f, 100f); // inside 0.05 ARMSX2 deadzone
         check("stick deadzone", v[0] == 0f && v[1] == 0f, Arrays.toString(v));
         v = PadMapping.stickValues(100f, 0f, 100f);
         check("stick full right", close(v[0], 1f) && v[1] == 0f, Arrays.toString(v));
@@ -84,7 +84,7 @@ public class PadMappingTest {
         float mag = (float) Math.sqrt(v[0] * v[0] + v[1] * v[1]);
         check("stick diagonal magnitude 1", close(mag, 1f) && close(v[0], v[1]),
               Arrays.toString(v) + " mag=" + mag);
-        v = PadMapping.stickValues(56f, 0f, 100f); // (0.56-0.12)/0.88 = 0.5
+        v = PadMapping.stickValues(52.5f, 0f, 100f); // (0.525-0.05)/0.95 = 0.5
         check("stick half travel after deadzone rescale", close(v[0], 0.5f), Arrays.toString(v));
         v = PadMapping.stickValues(50f, 50f, 0f); // degenerate radius
         check("stick zero radius safe", v[0] == 0f && v[1] == 0f, Arrays.toString(v));

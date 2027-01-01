@@ -34,8 +34,9 @@ public final class PadMapping {
 
     public static final int AXIS_LX = 0, AXIS_LY = 1, AXIS_RX = 2, AXIS_RY = 3;
 
-    /** Radial deadzone for both analog sticks. */
-    public static final float DEADZONE = 0.12f;
+    /** Radial deadzone: ARMSX2 pad default (ControllerMappings
+     *  stickDeadzone default 0.05), v0.15. */
+    public static final float DEADZONE = 0.05f;
 
     /** Button name (overlay element) -> BTN_* code, or -1 when unknown. */
     public static int buttonCode(String name) {

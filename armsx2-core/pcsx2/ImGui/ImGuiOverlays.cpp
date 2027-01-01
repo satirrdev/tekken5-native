@@ -537,7 +537,7 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 				}
 
 				if (const u32 fps_cap_milli = GSGetMaxPresentMilliFps();
-					fps_cap_milli > 0 && fps_cap_milli != 60000 && !GSGetPresentCapSuspended())
+					fps_cap_milli > 0 && !GSGetPresentCapSuspended())
 				{
 					std::string fps_cap = fmt::format("{:.3f}", static_cast<double>(fps_cap_milli) / 1000.0);
 					while (fps_cap.back() == '0')
@@ -546,6 +546,11 @@ __ri void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, f
 						fps_cap.pop_back();
 					s_speed_line.append_format(" (Cap {} FPS)", fps_cap);
 				}
+				// Tekken 5 Native v0.15: presented rate under cap/skip;
+				// internal FPS above is guest rate, unmoved by a cap.
+				if (GSGetMaxPresentMilliFps() > 0 || GSGetManualFrameSkip() > 0)
+					s_speed_line.append_format(" | Presented: {:.2f} FPS",
+						PerformanceMetrics::GetPresentedFPS());
 			}
 
 			if (GSConfig.OsdShowVPS)

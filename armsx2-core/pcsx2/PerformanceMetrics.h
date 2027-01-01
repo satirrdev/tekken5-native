@@ -153,6 +153,11 @@ namespace PerformanceMetrics
 	bool IsInternalFPSValid();
 
 	float GetFPS();
+	/// Frames actually presented per second over the last window
+	/// (after frame skip / present cap). Tekken 5 Native v0.15:
+	/// the internal FPS counter does not move under a present
+	/// cap, so Target FPS was invisible to the user.
+	float GetPresentedFPS();
 	float GetAvgVPS();
 	float GetInternalFPS();
 	float GetSpeed();

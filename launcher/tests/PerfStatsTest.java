@@ -43,7 +43,7 @@ public class PerfStatsTest {
         check(PerfStats.targetFpsValue(PerfStats.TARGET_FPS_120) == 120, "target 120 fg");
         check(PerfStats.targetFpsLimit("30") == 30, "fpsLimit 30");
         check(PerfStats.targetFpsLimit("45") == 45, "fpsLimit 45");
-        check(PerfStats.targetFpsLimit(PerfStats.TARGET_FPS_60) == 0, "fpsLimit 60=0");
+        check(PerfStats.targetFpsLimit(PerfStats.TARGET_FPS_60) == 60, "fpsLimit 60=60 v0.15");
         check(PerfStats.targetFpsLimit(PerfStats.TARGET_FPS_90) == 0, "fpsLimit 90=0");
         check(PerfStats.targetFpsLimit("Off") == 0, "fpsLimit Off=0");
         check(!PerfStats.targetFpsFrameGen("45"), "45 not framegen");

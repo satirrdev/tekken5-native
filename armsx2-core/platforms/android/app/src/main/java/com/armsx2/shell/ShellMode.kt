@@ -92,6 +92,9 @@ object ShellMode {
     @Volatile private var ctlLayout: String = ""
     @Volatile private var ctlSize: Int = 100
     @Volatile private var ctlOpacity: Int = 60
+    // v0.15 ARMSX2 stick modes for the shell overlay.
+    @Volatile private var leftStickMode: String = "dpad"
+    @Volatile private var rightStickMode: String = "face"
     @Volatile private var outputResolution: String = "auto"
     private var controlsView: TouchControlsView? = null
     private var pauseButton: Button? = null
@@ -236,6 +239,31 @@ object ShellMode {
         ctlLayout = intent.getStringExtra(ShellContract.EXTRA_CTL_LAYOUT) ?: ""
         ctlSize = intent.getIntExtra(ShellContract.EXTRA_CTL_SIZE, 100)
         ctlOpacity = intent.getIntExtra(ShellContract.EXTRA_CTL_OPACITY, 60)
+        leftStickMode = intent.getStringExtra(
+            ShellContract.EXTRA_LEFT_STICK_MODE)
+            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "dpad"
+        rightStickMode = intent.getStringExtra(
+            ShellContract.EXTRA_RIGHT_STICK_MODE)
+            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "face"
+        // Mirror into the real ARMSX2 pad settings (the user's
+        // request: use ARMSX2 pad settings) + ARMSX2 deadzone
+        // default 0.05 on both sticks.
+        runCatching {
+            val cm = com.armsx2.input.ControllerMappings
+            cm.setLeftStickMode(when (leftStickMode) {
+                "analog" -> com.armsx2.input.ControllerMappings.StickMode.ANALOG
+                "face" -> com.armsx2.input.ControllerMappings.StickMode.FACE
+                else -> com.armsx2.input.ControllerMappings.StickMode.DPAD
+            })
+            cm.setRightStickMode(when (rightStickMode) {
+                "analog" -> com.armsx2.input.ControllerMappings.StickMode.ANALOG
+                "face" -> com.armsx2.input.ControllerMappings.StickMode.FACE
+                else -> com.armsx2.input.ControllerMappings.StickMode.DPAD
+            })
+            cm.setStickDeadzone(true, 0.05f)
+            cm.setStickDeadzone(false, 0.05f)
+        }
+        padInput?.setStickModes(leftStickMode, rightStickMode)
         outputResolution = intent.getStringExtra(
             ShellContract.EXTRA_OUTPUT_RESOLUTION)
             ?.takeIf { it == "auto" || it.matches(Regex("[0-9]{2,4}x[0-9]{2,4}")) }
@@ -268,8 +296,16 @@ object ShellMode {
         runCatching {
             val g = ConfigStore.loadGlobal()
             val frameGen = targetFps == 90 || targetFps == 120
+            // v0.15 gate: without the user's Lossless.dll LSFG
+            // cannot run, so do not pay its side effects (forced
+            // Vulkan on stock Mali + frame skipping off). The
+            // LSFG config below stays enabled so the OSD/log
+            // states the unavailable reason honestly.
+            val frameGenActive = frameGen &&
+                lsfgDllPath.isNotEmpty() &&
+                java.io.File(lsfgDllPath).isFile()
             // LSFG lives in the Vulkan present path only.
-            val renderer = if (frameGen) "vulkan" else
+            val renderer = if (frameGenActive) "vulkan" else
                 intent.getStringExtra(ShellContract.EXTRA_RENDERER)
                     ?.takeIf { it == "auto" || it == "vulkan" || it == "opengl" }
                     ?: "vulkan"
@@ -292,14 +328,16 @@ object ShellMode {
                     // Off (launcher already sends effective value;
                     // enforced again here so no stale extra can
                     // reintroduce the fight).
-                    frameSkip = if (targetFps != 0) 0 else
+                    frameSkip = if (targetFps == 30 || targetFps == 45 ||
+                        targetFps == 60 || frameGenActive) 0 else
                         intent.getIntExtra(
                             ShellContract.EXTRA_FRAME_SKIP, 1,
                         ).coerceIn(0, 5),
-                    // 30/45 cap presented FPS; 60 Native and
-                    // 90/120 frame generation run uncapped.
-                    fpsLimit = if (targetFps == 30 || targetFps == 45)
-                        targetFps else 0,
+                    // 30/45/60 cap presented FPS (v0.15: 60 is a
+                    // real cap; Normal Speed 105% otherwise
+                    // presents ~63). 90/120 LSFG run uncapped.
+                    fpsLimit = if (targetFps == 30 || targetFps == 45 ||
+                        targetFps == 60) targetFps else 0,
                 ),
                 audio = g.audio.copy(
                     // Startup-video preload: game muted while the
@@ -405,7 +443,8 @@ object ShellMode {
                 (if (targetFps != 0) 0 else
                     intent.getIntExtra(ShellContract.EXTRA_FRAME_SKIP, 1)) +
                 " fpsLimit=" +
-                (if (targetFps == 30 || targetFps == 45) targetFps else 0) +
+                (if (targetFps == 30 || targetFps == 45 ||
+                    targetFps == 60) targetFps else 0) +
                 " lsfg=" + (targetFps == 90 || targetFps == 120) +
                 " lsfgDll=" + when {
                     lsfgDllPath.isEmpty() -> "none-imported"
@@ -477,10 +516,32 @@ object ShellMode {
                     NativeApp.setAudioMuted(!videoEnded || userMuted)
                 }
             }
+            // v0.15 Target FPS: re-assert cap + frame skip directly
+            // on the native present path after applyTo, so no later
+            // settings reload can silently drop them, and log the
+            // effective values for Diagnostics/COPY LOG.
+            val effFpsLimit = if (targetFps == 30 || targetFps == 45 ||
+                targetFps == 60) targetFps else 0
+            val effFrameSkip = ConfigStore.loadGlobal().frameLimit.frameSkip
+            runCatching { NativeApp.setFpsCap(effFpsLimit) }
+            runCatching { NativeApp.setFrameSkip(effFrameSkip) }
+            shellPadLog(
+                "@@SHELLPAD@@ target-fps-effective target=$targetFps" +
+                    " fpsLimit=$effFpsLimit frameSkip=$effFrameSkip" +
+                    " nominalSpeedPercent=105 lsfg=" +
+                    (targetFps == 90 || targetFps == 120) +
+                    " lsfgDll=" + when {
+                        lsfgDllPath.isEmpty() -> "none-imported"
+                        java.io.File(lsfgDllPath).isFile() -> "imported"
+                        else -> "missing-file"
+                    },
+            )
             shellPadLog(
                 "@@SHELLPAD@@ apply-native-defaults Pad1=DualShock2 " +
                     "Pad2-8=None multitap=off touchPlayer=0 " +
-                    "lastInput=" + CorePadInput.lastInput +
+                    "stickModes=" + CorePadInput.stickModes +
+                    " lastAxes=" + CorePadInput.lastAxes +
+                    " lastInput=" + CorePadInput.lastInput +
                     " events=" + CorePadInput.inputEvents +
                     " videoPlaying=$videoPlaying videoEnded=$videoEnded",
             )
@@ -691,6 +752,7 @@ object ShellMode {
         var controls = controlsView
         if (controls == null) {
             val input = CorePadInput()
+            input.setStickModes(leftStickMode, rightStickMode)
             padInput = input
             controls = TouchControlsView(activity)
             controls.setListener(input)

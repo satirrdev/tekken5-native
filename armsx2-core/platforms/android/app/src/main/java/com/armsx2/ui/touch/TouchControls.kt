@@ -482,6 +482,14 @@ object TouchControls {
         outputs.set("shell-touch", 0, code, down, range)
     }
 
+    /** v0.15: stick outputs use their own owners
+     *  ("shell-stick-l"/"shell-stick-r") so a stick in D-Pad/Face
+     *  mode releasing a code can never release the same code
+     *  held by a finger on the overlay buttons. */
+    fun shellPadSetOwner(owner: String, code: Int, down: Boolean, range: Int) {
+        outputs.set(owner, 0, code, down, range)
+    }
+
     /**
      * Tekken 5 Native shell (v0.13): force-re-emit every held
      * output. Presses made before the VM was valid are dropped

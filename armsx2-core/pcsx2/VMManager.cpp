@@ -4240,8 +4240,22 @@ bool VMManager::Internal::IsFrameAdvancing()
 #ifdef __ANDROID__
 void VMManager::SetAndroidFrameCap(u32 fps)
 {
-	const u64 interval = (fps && fps < GetFrameRate() - 0.5f) ? GetTickFrequency() / fps : 0;
+	// Tekken 5 Native v0.15: a 60 cap must be real. The old
+	// condition (fps < guestHz - 0.5) rejected 60 against the
+	// 59.94 Hz NTSC rate, so Target FPS 60 silently did nothing
+	// while Normal Speed 105% presented ~63. Allow caps up to
+	// 10% above the guest rate (covers the 105% speed) and let
+	// the present pacer thin to the exact interval.
+	const u64 interval = (fps && fps < GetFrameRate() * 1.10f) ?
+		GetTickFrequency() / fps : 0;
 	GSSetMaxPresentFps(fps, interval);
+	// Cap-skipped fields also skip final composition on Android
+	// (iOS already opts in), so a 30/45 cap saves GPU work
+	// instead of only dropping the swap.
+	GSSetPresentCapRenderSkip(interval != 0);
+	Console.WriteLnFmt("@@ANDROID_FPSCAPP@@ fps={} interval={} milli={} guestHz={:.2f} renderSkip={}",
+		fps, interval, GSGetMaxPresentMilliFps(), GetFrameRate(),
+		GSGetPresentCapRenderSkip());
 }
 #endif
 

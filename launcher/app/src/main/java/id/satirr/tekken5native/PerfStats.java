@@ -126,10 +126,12 @@ public final class PerfStats {
         }
     }
 
-    /** Presented-FPS cap for a target: 30/45 cap, everything else 0. */
+    /** Presented-FPS cap for a target: 30/45/60 cap (v0.15: 60
+     *  is a real cap too - Normal Speed 105% presents ~63, so
+     *  uncapped "60 Native" never showed 60), 90/120 LSFG = 0. */
     public static int targetFpsLimit(String pref) {
         int t = targetFpsValue(pref);
-        return (t == 30 || t == 45) ? t : 0;
+        return (t == 30 || t == 45 || t == 60) ? t : 0;
     }
 
     /** True for the LSFG frame-generation targets (90/120). */

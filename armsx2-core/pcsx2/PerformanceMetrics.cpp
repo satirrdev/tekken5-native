@@ -37,6 +37,7 @@ static const float UPDATE_INTERVAL = 0.5f;
 static float s_fps = 0.0f;
 static PerformanceMetrics::AverageFPS s_avg_vps;
 static float s_internal_fps = 0.0f;
+static float s_presented_fps = 0.0f;
 static float s_minimum_frame_time = 0.0f;
 static float s_minimum_frame_time_accumulator = 0.0f;
 static float s_average_frame_time = 0.0f;
@@ -620,6 +621,8 @@ void PerformanceMetrics::Update(bool gs_register_write, bool fb_blit, Common::Ti
 		s_log_accum_frames = 0;
 	}
 
+	s_presented_fps = (time > 0.0f) ?
+		static_cast<float>(s_presents_since_last_update) / time : 0.0f;
 	s_frames_since_last_update = 0;
 	s_unskipped_frames_since_last_update = 0;
 	s_presents_since_last_update = 0;
@@ -897,6 +900,11 @@ bool PerformanceMetrics::IsInternalFPSValid()
 float PerformanceMetrics::GetFPS()
 {
 	return s_fps;
+}
+
+float PerformanceMetrics::GetPresentedFPS()
+{
+	return s_presented_fps;
 }
 
 float PerformanceMetrics::GetAvgVPS()

@@ -42,10 +42,37 @@ public final class CorePadInput implements TouchControlsView.Listener {
 
     private final Set<String> prevPressed = new HashSet<>();
     private final int[] prevAxes = new int[8]; // LX+,LX-,LY+,LY-,RX+,RX-,RY+,RY-
+    private final Set<Integer> prevDigitalL = new HashSet<>();
+    private final Set<Integer> prevDigitalR = new HashSet<>();
     private boolean loggedFirstPress;
+    private boolean loggedFirstAxisL;
+    private boolean loggedFirstAxisR;
+    // v0.15 ARMSX2 stick modes: Tekken 5 reads movement from the
+    // D-pad, so pure analog bytes reach the pad but do not move
+    // the character (user v0.14: D-pad works, sticks do not).
+    // Defaults mirror the ARMSX2 fighting-game pad preset:
+    // left stick = D-Pad, right stick = Face buttons.
+    private String leftMode = "dpad";
+    private String rightMode = "face";
     // Last-input status for Diagnostics (read via ShellMode log).
     public static volatile String lastInput = "none yet";
+    public static volatile String lastAxes = "LX 0.00 LY 0.00 RX 0.00 RY 0.00";
+    public static volatile String stickModes = "left=dpad right=face";
     public static volatile long inputEvents = 0;
+
+    public void setStickModes(String left, String right) {
+        String l = normMode(left, "dpad");
+        String r = normMode(right, "face");
+        if (!l.equals(leftMode) || !r.equals(rightMode)) {
+            releaseStick(true); releaseStick(false);
+            leftMode = l; rightMode = r;
+            loggedFirstAxisL = false; loggedFirstAxisR = false;
+        }
+        stickModes = "left=" + leftMode + " right=" + rightMode;
+    }
+    private static String normMode(String m, String def) {
+        return ("analog".equals(m) || "dpad".equals(m) || "face".equals(m)) ? m : def;
+    }
 
     /** Overlay element name -> core pad code, or -1 when unknown. */
     static int coreCode(String name) {
@@ -118,24 +145,106 @@ public final class CorePadInput implements TouchControlsView.Listener {
     }
 
     @Override public void onAxesChanged(float lx, float ly, float rx, float ry) {
-        int[] next = {
-            half(lx), half(-lx), half(ly), half(-ly),
-            half(rx), half(-rx), half(ry), half(-ry),
-        };
-        for (int i = 0; i < next.length; i++) {
-            if (next[i] == prevAxes[i]) continue;
-            prevAxes[i] = next[i];
-            try {
-                com.armsx2.ui.touch.TouchControls.INSTANCE
-                    .shellPadSet(AXIS_CODES[i], next[i] > 0, next[i]);
-            } catch (Throwable t) {
-                Log.w("Tekken5Native", "pad axis write failed: code="
-                    + AXIS_CODES[i] + " value=" + next[i], t);
-                try {
-                    NativeApp.emulog("@@SHELLPAD@@ axis-write-failed code="
-                        + AXIS_CODES[i] + " value=" + next[i] + " err=" + t);
-                } catch (Throwable ignored) {}
+        lastAxes = String.format(java.util.Locale.US,
+            "LX %.2f LY %.2f RX %.2f RY %.2f", lx, ly, rx, ry);
+        processStick(true, lx, ly);
+        processStick(false, rx, ry);
+    }
+
+    private void processStick(boolean left, float x, float y) {
+        String mode = left ? leftMode : rightMode;
+        String owner = left ? "shell-stick-l" : "shell-stick-r";
+        int base = left ? 0 : 4;
+        if ("analog".equals(mode)) {
+            releaseDigital(left, owner);
+            int[] vals = {half(x), half(-x), half(y), half(-y)};
+            for (int i = 0; i < 4; i++) {
+                if (vals[i] == prevAxes[base + i]) continue;
+                prevAxes[base + i] = vals[i];
+                sendAxis(owner, AXIS_CODES[base + i], vals[i], left, mode, x, y);
             }
+            return;
+        }
+        // Digital modes: release any analog half-axis first.
+        for (int i = 0; i < 4; i++) {
+            if (prevAxes[base + i] != 0) {
+                prevAxes[base + i] = 0;
+                sendAxis(owner, AXIS_CODES[base + i], 0, left, mode, x, y);
+            }
+        }
+        // ARMSX2 STICK_DIGITAL_THRESHOLD = 0.5 per direction;
+        // diagonals emit two codes at once.
+        Set<Integer> next = new HashSet<>();
+        boolean face = "face".equals(mode);
+        if (y <= -0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_Y : KeyEvent.KEYCODE_DPAD_UP);
+        if (y >= 0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_A : KeyEvent.KEYCODE_DPAD_DOWN);
+        if (x <= -0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_X : KeyEvent.KEYCODE_DPAD_LEFT);
+        if (x >= 0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_DPAD_RIGHT);
+        Set<Integer> prev = left ? prevDigitalL : prevDigitalR;
+        for (int code : next) if (!prev.contains(code)) sendDigital(owner, code, true, left, mode, x, y);
+        for (int code : prev) if (!next.contains(code)) sendDigital(owner, code, false, left, mode, x, y);
+        prev.clear(); prev.addAll(next);
+    }
+
+    private void releaseDigital(boolean left, String owner) {
+        Set<Integer> prev = left ? prevDigitalL : prevDigitalR;
+        for (int code : prev) sendDigital(owner, code, false, left, "analog", 0f, 0f);
+        prev.clear();
+    }
+
+    private void releaseStick(boolean left) {
+        String owner = left ? "shell-stick-l" : "shell-stick-r";
+        int base = left ? 0 : 4;
+        for (int i = 0; i < 4; i++) {
+            if (prevAxes[base + i] != 0) {
+                prevAxes[base + i] = 0;
+                sendAxis(owner, AXIS_CODES[base + i], 0, left, "release", 0f, 0f);
+            }
+        }
+        releaseDigital(left, owner);
+    }
+
+    private void noteFirstAxis(boolean left, String mode, int code, int value, float x, float y) {
+        if (value <= 0) return;
+        if (left && loggedFirstAxisL) return;
+        if (!left && loggedFirstAxisR) return;
+        if (left) loggedFirstAxisL = true; else loggedFirstAxisR = true;
+        String line = "@@SHELLPAD@@ first-axis " + (left ? "L" : "R")
+            + " mode=" + mode + " code=" + code + " value=" + value
+            + String.format(java.util.Locale.US, " x=%.2f y=%.2f", x, y)
+            + " hasActiveVM=" + NativeApp.hasActiveVM();
+        Log.i("Tekken5Native", line);
+        try { NativeApp.emulog(line); } catch (Throwable ignored) {}
+    }
+
+    private void sendAxis(String owner, int code, int value, boolean left, String mode, float x, float y) {
+        try {
+            com.armsx2.ui.touch.TouchControls.INSTANCE
+                .shellPadSetOwner(owner, code, value > 0, value);
+            if (value > 0) {
+                lastInput = (left ? "Left stick" : "Right stick") + " " + mode
+                    + " code " + code + " value " + value;
+                noteFirstAxis(left, mode, code, value, x, y);
+            }
+        } catch (Throwable t) {
+            Log.w("Tekken5Native", "pad axis write failed: code=" + code + " value=" + value, t);
+            try { NativeApp.emulog("@@SHELLPAD@@ axis-write-failed code=" + code + " value=" + value + " err=" + t); }
+            catch (Throwable ignored) {}
+        }
+    }
+
+    private void sendDigital(String owner, int code, boolean down, boolean left, String mode, float x, float y) {
+        inputEvents++;
+        lastInput = (left ? "Left stick" : "Right stick") + " " + mode
+            + " code " + code + (down ? " down" : " up");
+        try {
+            com.armsx2.ui.touch.TouchControls.INSTANCE
+                .shellPadSetOwner(owner, code, down, down ? FULL : 0);
+            if (down) noteFirstAxis(left, mode, code, FULL, x, y);
+        } catch (Throwable t) {
+            Log.w("Tekken5Native", "pad stick write failed: code=" + code + " down=" + down, t);
+            try { NativeApp.emulog("@@SHELLPAD@@ stick-write-failed code=" + code + " down=" + down + " err=" + t); }
+            catch (Throwable ignored) {}
         }
     }
 
