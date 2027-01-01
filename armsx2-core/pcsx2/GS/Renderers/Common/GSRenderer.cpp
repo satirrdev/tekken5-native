@@ -1259,7 +1259,10 @@ void GSRenderer::ShowField(const GSFieldShow::Field& show)
 	// Skip presentation when running uncapped while vsync is on. ShouldSkipPresentingFrame()
 	// consumes the present-throttle credit when it answers "present", so it belongs last in
 	// this disjunction and nowhere else in the function — see its declaration.
+	// v0.18: an explicit Target FPS cap is the single pacer;
+	// the FIFO present-throttle must not thin its output again.
 	const bool throttle_skip = !skip_frame && !skip_blank &&
+		GSGetMaxPresentInterval() == 0 &&
 		g_gs_device->ShouldSkipPresentingFrame();
 	// Tekken 5 Native v0.17 present-pipeline accounting: one
 	// greppable line per 300 fields naming exactly which stage

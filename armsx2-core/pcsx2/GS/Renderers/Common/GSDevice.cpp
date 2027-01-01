@@ -621,27 +621,20 @@ bool GSDevice::ShouldSkipPresentingFrame()
 	const float throttle_rate = (m_window_info.surface_refresh_rate > 0.0f) ? m_window_info.surface_refresh_rate : 60.0f;
 	const u64 throttle_period = static_cast<u64>(static_cast<double>(GetTickFrequency()) / static_cast<double>(throttle_rate));
 
-	// Tekken 5 Native v0.17: deadline-carry pacing, same policy as
-	// GSPresentCap. The old "last present + period" check halved the
-	// presented rate whenever frames arrived slightly faster than
-	// the panel (guest 62.94 fps at Normal Speed 105% vs a 60 Hz
-	// throttle: present, next frame 15.9 ms later is "early" and
-	// dropped, the one after presents -> ~31 presented while the
-	// guest ran at 60). Carrying the deadline by one period per
-	// present (with a quarter-period early tolerance) holds the
-	// average at the panel rate instead of half of it.
-	const u64 now = GetCPUTicks();
-	if (m_last_frame_displayed_time == 0 ||
-		now + 2 * throttle_period < m_last_frame_displayed_time)
-		m_last_frame_displayed_time = now;
-	if (now + throttle_period / 4 < m_last_frame_displayed_time)
-		return true;
-
-	m_last_frame_displayed_time =
-		(now > m_last_frame_displayed_time + throttle_period)
-			? now + throttle_period
-			: m_last_frame_displayed_time + throttle_period;
-	return false;
+	// Tekken 5 Native v0.17/v0.18: deadline-carry pacing via
+	// GSPresentCap, the same policy as the Target FPS cap. The
+	// old "last present + period" check halved the presented
+	// rate whenever frames arrived slightly faster than the
+	// panel (guest 62.94 fps at Normal Speed 105% vs a 60 Hz
+	// throttle: present, next frame 15.9 ms later is "early"
+	// and dropped, the one after presents -> ~33 presented
+	// while the guest ran at 60).
+	if (throttle_period != m_present_throttle_period)
+	{
+		m_present_throttle_period = throttle_period;
+		m_present_throttle_cap.Reset();
+	}
+	return !m_present_throttle_cap.ShouldPresent(GetCPUTicks(), throttle_period);
 }
 
 void GSDevice::ThrottlePresentation()

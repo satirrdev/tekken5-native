@@ -11,6 +11,7 @@
 #include "GS/Renderers/Common/GSFastList.h"
 #include "GS/Renderers/Common/GSGPUProfile.h"
 #include "GS/Renderers/Common/GSInterlaceModePolicy.h"
+#include "GS/Renderers/Common/GSPresentationPolicy.h"
 #include "GS/Renderers/Common/GSShaderEnums.h"
 #include "GS/Renderers/Common/GSTexture.h"
 #include "GS/Renderers/Common/GSVertex.h"
@@ -1816,6 +1817,10 @@ protected:
 	};
 	PresentGeometry m_present_geometry;
 	u64 m_last_frame_displayed_time = 0;
+	// v0.18: present-throttle pacer, separate from
+	// m_last_frame_displayed_time (ThrottlePresentation's clock).
+	GSPresentCap m_present_throttle_cap;
+	u64 m_present_throttle_period = 0;
 
 	GSTexture* m_merge = nullptr;
 	GSTexture* m_weavebob = nullptr;
