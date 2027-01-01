@@ -90,4 +90,22 @@ public final class ShellContract {
      *  instead of the old serial video activity. */
     public static final String EXTRA_STARTUP_VIDEO =
         "id.satirr.tekken5native.STARTUP_VIDEO";
+    /** Cheats master switch (v0.13): EmuCore/EnableCheats. */
+    public static final String EXTRA_CHEATS_ENABLED =
+        "id.satirr.tekken5native.CHEATS_ENABLED";
+    /** String[]: every cheat [Section] name in the user's
+     *  imported .pnach files (core "cheats" folder). */
+    public static final String EXTRA_CHEAT_NAMES =
+        "id.satirr.tekken5native.CHEAT_NAMES";
+    /** String[]: subset of EXTRA_CHEAT_NAMES switched ON; written
+     *  to the per-game [Cheats] Enable list at Play. */
+    public static final String EXTRA_CHEAT_ENABLED_NAMES =
+        "id.satirr.tekken5native.CHEAT_ENABLED_NAMES";
+    /** String[]: bundled core patch names for this serial (from
+     *  the cache the core writes after Play), and the ON subset
+     *  for the per-game [Patches] Enable list. */
+    public static final String EXTRA_BUNDLED_PATCH_NAMES =
+        "id.satirr.tekken5native.BUNDLED_PATCH_NAMES";
+    public static final String EXTRA_BUNDLED_PATCH_ENABLED_NAMES =
+        "id.satirr.tekken5native.BUNDLED_PATCH_ENABLED_NAMES";
 }

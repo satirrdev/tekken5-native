@@ -83,7 +83,12 @@ LSFG x2 on Vulkan and need your own imported Lossless.dll, a
 supported GPU - stock Mali drivers are not supported - and a
 90/120 Hz panel). The startup video preloads over the booting
 game (tap to skip, game muted until it ends, toggle in
-Settings), and Exit returns to the launcher. "Affinity Performance
+Settings), and Exit returns to the launcher. The Cheats menu is
+wired to the core PNACH system: import your own .pnach files,
+flip each cheat on/off, and the choices are written to the
+per-game [Cheats] Enable list and applied at boot; bundled core
+patches for the serial are listed after the first Play. No
+cheat codes are bundled. "Affinity Performance
 Cores" has no equivalent key in this core and is not faked.
 
 ## Attribution and license

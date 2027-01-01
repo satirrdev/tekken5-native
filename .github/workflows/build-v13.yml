@@ -179,6 +179,20 @@ jobs:
               'enableGameFixes = true' 'accurateBlendingUnit = 1'; do
             grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode D missing: $pat"; exit 1; }
           done
+          # v0.13 cheats: real PNACH wiring, no fake toggles.
+          for pat in 'EXTRA_CHEATS_ENABLED' 'EXTRA_CHEAT_ENABLED_NAMES' \
+              'Import .pnach cheat file' 'setCheatEnabled' \
+              'Enable cheats (applies on Play)'; do
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: launcher cheats missing: $pat"; exit 1; }
+          done
+          for pat in 'applyCheatsAsync' 'setEnabledPatches' \
+              'enableCheats = cheatsEnabled' 'cacheBundledPatchNames'; do
+            grep -qF "$pat" "$SHELL" || { echo "ERROR: ShellMode cheats missing: $pat"; exit 1; }
+          done
+          if grep -q 'not applied to the game yet' "$MAIN"; then
+            echo "ERROR: fake cheat toggles still present"; exit 1
+          fi
+          test -f launcher/app/src/main/java/id/satirr/tekken5native/Cheats.java
           echo "v0.13 verification OK"
 
       - name: Fetch shaderc third-party deps

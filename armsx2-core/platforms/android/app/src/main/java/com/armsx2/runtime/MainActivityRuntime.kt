@@ -1027,6 +1027,7 @@ open class MainActivityRuntime : ComponentActivity() {
                                 bootCfg.output.autoProgressiveScan +
                                 " bootHold=false")
                         startShellPadReassert()
+                        com.armsx2.shell.ShellMode.applyCheatsAsync()
                     }
                     // Bank a copy of the cards this boot will mount, while they are still closed.
                     // Cheap and silent: it only writes when the card verifies AND its contents

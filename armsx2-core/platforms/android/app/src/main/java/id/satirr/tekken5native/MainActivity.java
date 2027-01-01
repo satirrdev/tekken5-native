@@ -49,7 +49,7 @@ import com.armsx2.R;
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
-        REQ_LSFG_DLL = 48;
+        REQ_LSFG_DLL = 48, REQ_CHEAT = 49;
     static final String VERSION = "0.13";
     static final int ACCENT = 0xFFD81E28;
 
@@ -580,6 +580,8 @@ public class MainActivity extends Activity {
             + " \u00B7 Startup video " + (prefs.getBoolean("startup_video", true) ? "on" : "off")
             + " \u00B7 FPS counter " + (prefs.getBoolean("fps_counter", true) ? "on" : "off")
             + " \u00B7 Mute " + (prefs.getBoolean("mute", false) ? "on" : "off")
+            + " \u00B7 Cheats " + (prefs.getBoolean("cheats_enabled", false)
+                ? "on (" + cheatEnabledNames().size() + " enabled)" : "off")
             + " \u00B7 BIOS " + prefs.getString("bios_source", "openps2bios");
     }
 
@@ -625,6 +627,18 @@ public class MainActivity extends Activity {
         // overlay in its own activity; no serial video activity.
         i.putExtra(ShellContract.EXTRA_STARTUP_VIDEO,
             prefs.getBoolean("startup_video", true));
+        // v0.13 cheats: master + per-cheat Enable list, applied by
+        // ShellMode through NativeApp.setEnabledPatches at boot.
+        i.putExtra(ShellContract.EXTRA_CHEATS_ENABLED,
+            prefs.getBoolean("cheats_enabled", false));
+        i.putExtra(ShellContract.EXTRA_CHEAT_NAMES,
+            allCheatNames().toArray(new String[0]));
+        i.putExtra(ShellContract.EXTRA_CHEAT_ENABLED_NAMES,
+            cheatEnabledNames().toArray(new String[0]));
+        i.putExtra(ShellContract.EXTRA_BUNDLED_PATCH_NAMES,
+            bundledPatchNames().toArray(new String[0]));
+        i.putExtra(ShellContract.EXTRA_BUNDLED_PATCH_ENABLED_NAMES,
+            bundledEnabledNames().toArray(new String[0]));
         i.putExtra(ShellContract.EXTRA_ASPECT_RATIO,
             PerfStats.aspectRatioCode(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH)));
         // v0.12: resolution preset surface cap + editable button
@@ -854,6 +868,7 @@ public class MainActivity extends Activity {
         if (req == REQ_ISO) importIso(uri);
         else if (req == REQ_BIOS) importBios(uri);
         else if (req == REQ_LSFG_DLL) importLsfgDll(uri);
+        else if (req == REQ_CHEAT) importCheatFile(uri);
         else if (req == REQ_BG) importArtwork(uri, true);
         else if (req == REQ_LOGO) importArtwork(uri, false);
     }
@@ -1605,7 +1620,8 @@ public class MainActivity extends Activity {
                 "@@ANDROID_GS_SETTINGS@@", "InputProfileName",
                 "Multitap", "Pad1", "gamesettings", "Loading game settings",
                 "Loading input profile", "LSFG", "Lsfg", "filter=",
-                "textureFiltering", "align", "halfPixel", "UserHacks"};
+                "textureFiltering", "align", "halfPixel", "UserHacks",
+                "@@ANDROID_PNACH@@", "cheats", "Cheats", "pnach"};
             StringBuilder out = new StringBuilder();
             int kept = 0;
             for (String line : new String(data, "UTF-8").split("\n")) {
@@ -1880,20 +1896,245 @@ public class MainActivity extends Activity {
         p.addView(note);
     }
 
-    // ---------- Cheats (replaces the PES6 Patches menu) ----------
+    // ---------- Cheats (real PNACH, wired to the core) ----------
+    /** Core "cheats" folder (EmuFolders::Cheats = data root/cheats;
+     *  the launcher and :core processes share externalFilesDir). */
+    File cheatsDir() {
+        File ext = getExternalFilesDir(null);
+        File dir = new File(ext != null ? ext : getFilesDir(), "cheats");
+        dir.mkdirs();
+        return dir;
+    }
+    List<File> cheatFiles() {
+        List<File> out = new ArrayList<>();
+        File[] fs = cheatsDir().listFiles();
+        if (fs != null)
+            for (File f : fs)
+                if (f.isFile() && f.getName().toLowerCase()
+                        .endsWith(".pnach"))
+                    out.add(f);
+        out.sort(Comparator.comparing(File::getName));
+        return out;
+    }
+    String readTextFile(File f) {
+        try (InputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+    /** Every cheat section name across imported files. */
+    List<String> allCheatNames() {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        for (File f : cheatFiles())
+            for (Cheats.Section sec : Cheats.parse(readTextFile(f)))
+                if (!sec.name.equals("Unlabelled")) names.add(sec.name);
+        return new ArrayList<>(names);
+    }
+    Set<String> prefNameSet(String key) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String n : prefs.getString(key, "").split("\n"))
+            if (!n.trim().isEmpty()) out.add(n.trim());
+        return out;
+    }
+    void saveNameSet(String key, Set<String> names) {
+        prefs.edit().putString(key, String.join("\n", names)).apply();
+    }
+    /** ON cheats that still exist in an imported file. */
+    List<String> cheatEnabledNames() {
+        Set<String> on = prefNameSet("cheat_enabled_names");
+        List<String> out = new ArrayList<>();
+        for (String n : allCheatNames())
+            if (on.contains(n)) out.add(n);
+        return out;
+    }
+    /** Bundled core patch names cached by ShellMode after Play
+     *  (the patches database compiled into the core, per serial). */
+    List<String> bundledPatchNames() {
+        File ext = getExternalFilesDir(null);
+        if (ext == null) return new ArrayList<>();
+        File cache = new File(ext, "tekken5-bundled-patches.txt");
+        if (!cache.isFile()) return new ArrayList<>();
+        List<String> out = new ArrayList<>();
+        for (String line : readTextFile(cache).split("\n"))
+            if (!line.trim().isEmpty()) out.add(line.trim());
+        return out;
+    }
+    List<String> bundledEnabledNames() {
+        Set<String> on = prefNameSet("bundled_patch_enabled_names");
+        List<String> out = new ArrayList<>();
+        for (String n : bundledPatchNames())
+            if (on.contains(n)) out.add(n);
+        return out;
+    }
+    void pickCheatFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_CHEAT);
+    }
+    void importCheatFile(Uri uri) {
+        new Thread(() -> {
+            try {
+                String text;
+                try (InputStream in = getContentResolver()
+                        .openInputStream(uri)) {
+                    if (in == null)
+                        throw new IOException("Could not open the file");
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    text = bos.toString("UTF-8");
+                }
+                List<Cheats.Section> secs = Cheats.parse(text);
+                int patchLines = 0;
+                for (Cheats.Section sec : secs) patchLines += sec.patchLines;
+                if (patchLines == 0)
+                    throw new IOException("No patch= lines found. A "
+                        + ".pnach cheat file needs [Cheat Name] sections "
+                        + "with patch=1,EE,... lines.");
+                File dest = new File(cheatsDir(),
+                    Cheats.cheatFileName(displayName(uri)));
+                try (OutputStream out = new FileOutputStream(dest)) {
+                    out.write(text.getBytes("UTF-8"));
+                }
+                // Imported cheats start ON (master switch still
+                // gates them); the user can flip each one below.
+                Set<String> on = prefNameSet("cheat_enabled_names");
+                for (Cheats.Section sec : secs)
+                    if (!sec.name.equals("Unlabelled")) on.add(sec.name);
+                saveNameSet("cheat_enabled_names", on);
+                prefs.edit().putBoolean("cheats_enabled", true).apply();
+                ui.post(() -> {
+                    showCheats();
+                    alert("Cheat file imported",
+                        dest.getName() + " (" + secs.size()
+                        + " cheat(s)). Cheats are ON and apply on the "
+                        + "next Play. Flip any cheat off below.");
+                });
+            } catch (Exception e) {
+                ui.post(() -> alert("Cheat import failed",
+                    String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+    /** Flip one cheat: persist the ON set AND comment/uncomment
+     *  its patch= lines in every imported file (the core needs
+     *  both the Enable list and live lines). */
+    void setCheatEnabled(String name, boolean on) {
+        Set<String> set = prefNameSet("cheat_enabled_names");
+        if (on) set.add(name); else set.remove(name);
+        saveNameSet("cheat_enabled_names", set);
+        for (File f : cheatFiles()) {
+            String text = readTextFile(f);
+            String updated = Cheats.setSectionEnabled(text, name, on);
+            if (!updated.equals(text)) {
+                try (OutputStream out = new FileOutputStream(f)) {
+                    out.write(updated.getBytes("UTF-8"));
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+    void cheatToggleRow(LinearLayout p, String name, String detail,
+                        boolean on, java.util.function.Consumer<Boolean> flip) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(tv(name, 15, Color.WHITE, false));
+        texts.addView(tv(detail + "  -  " + (on ? "ON" : "OFF"),
+            12, on ? 0xFF7DFF8A : 0xFF999999, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener((b, c) -> {
+            flip.accept(c);
+            showCheats();
+        });
+        row.addView(sw);
+        p.addView(row);
+    }
     void showCheats() {
         LinearLayout body = openOverlay("Cheats");
         LinearLayout p = panel(body, "CHEATS");
-        switchRow(p, "Unlock all characters", "cheat_unlock_all", false);
-        switchRow(p, "Infinite health (Player 1)", "cheat_inf_health", false);
-        switchRow(p, "Infinite time", "cheat_inf_time", false);
-        switchRow(p, "Unlock all stages", "cheat_unlock_stages", false);
-        TextView note = tv("Cheat choices are saved here, but they are "
-            + "not applied to the game yet in v" + VERSION + " (no cheat "
-            + "codes are wired into the core). They have no effect for now.",
-            13, 0xFFBBBBBB, false);
-        note.setPadding(0, dp(12), 0, 0);
-        p.addView(note);
+        boolean master = prefs.getBoolean("cheats_enabled", false);
+        switchRow(p, "Enable cheats (applies on Play)",
+            "cheats_enabled", false);
+        TextView status = tv(master
+            ? "Cheats are ON: enabled cheats below are written to the "
+                + "core [Cheats] Enable list and applied at boot."
+            : "Cheats are OFF: nothing below applies until this is on.",
+            13, master ? 0xFF7DFF8A : 0xFFBBBBBB, false);
+        status.setPadding(0, dp(4), 0, dp(8));
+        p.addView(status);
+
+        List<File> files = cheatFiles();
+        Set<String> on = prefNameSet("cheat_enabled_names");
+        if (files.isEmpty()) {
+            p.addView(tv("No cheat files yet. Import a .pnach file "
+                + "for Tekken 5 (USA, " + Cheats.SERIAL + "). Format:\n\n"
+                + "[Infinite Health]\n"
+                + "patch=1,EE,00100000,extended,00000001\n\n"
+                + "One [Name] section per cheat, patch= lines under "
+                + "it. No cheat codes are bundled with the app; use "
+                + "your own files.",
+                13, 0xFFBBBBBB, false));
+        }
+        for (File f : files) {
+            TextView head = tv(f.getName(), 14, 0xFFFF4B4B, true);
+            head.setPadding(0, dp(12), 0, 0);
+            p.addView(head);
+            for (Cheats.Section sec : Cheats.parse(readTextFile(f))) {
+                boolean secOn = sec.name.equals("Unlabelled")
+                    ? sec.linesActive() : on.contains(sec.name);
+                cheatToggleRow(p, sec.name,
+                    sec.patchLines + " code line(s) in " + f.getName(),
+                    secOn, c -> setCheatEnabled(sec.name, c));
+            }
+            Button del = btn("Delete " + f.getName(),
+                Color.TRANSPARENT, 0xFFFF6B6B);
+            del.setOnClickListener(v -> {
+                f.delete();
+                showCheats();
+            });
+            p.addView(del, new LinearLayout.LayoutParams(-1, dp(48)));
+        }
+        Button importBtn = btn("Import .pnach cheat file",
+            ACCENT, Color.WHITE);
+        importBtn.setOnClickListener(v -> pickCheatFile());
+        LinearLayout.LayoutParams ilp =
+            new LinearLayout.LayoutParams(-1, dp(54));
+        ilp.setMargins(0, dp(14), 0, dp(6));
+        p.addView(importBtn, ilp);
+
+        List<String> bundled = bundledPatchNames();
+        LinearLayout bp = panel(body, "BUNDLED CORE PATCHES");
+        if (bundled.isEmpty()) {
+            bp.addView(tv("The core's bundled patches database for "
+                + Cheats.SERIAL + " is listed here after your first "
+                + "Play (the core reports what it ships for this "
+                + "serial). Nothing is enabled from it by default.",
+                13, 0xFFBBBBBB, false));
+        } else {
+            Set<String> bon = prefNameSet("bundled_patch_enabled_names");
+            for (String name : bundled) {
+                cheatToggleRow(bp, name,
+                    "Bundled in the core for " + Cheats.SERIAL,
+                    bon.contains(name), c -> {
+                        Set<String> set =
+                            prefNameSet("bundled_patch_enabled_names");
+                        if (c) set.add(name); else set.remove(name);
+                        saveNameSet("bundled_patch_enabled_names", set);
+                    });
+            }
+        }
     }
 
     // ---------- Launcher artwork (from the user's copy, not bundled) ----------

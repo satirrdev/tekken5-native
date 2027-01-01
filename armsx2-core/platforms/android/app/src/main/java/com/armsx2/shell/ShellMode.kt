@@ -105,6 +105,12 @@ object ShellMode {
     @Volatile private var videoEnded: Boolean = false
     @Volatile private var videoToken: Long = 0L
     @Volatile private var hostPaused: Boolean = false
+    // v0.13 cheats (launcher Cheats menu -> core PNACH system).
+    @Volatile private var cheatsEnabled: Boolean = false
+    @Volatile private var cheatNames: Array<String> = emptyArray()
+    @Volatile private var cheatEnabledNames: Array<String> = emptyArray()
+    @Volatile private var bundledNames: Array<String> = emptyArray()
+    @Volatile private var bundledEnabledNames: Array<String> = emptyArray()
     private var videoView: FrameLayout? = null
     private var videoSurface: SurfaceView? = null
     private var videoPlayer: MediaPlayer? = null
@@ -174,6 +180,7 @@ object ShellMode {
         "lsfgTargetRate",
         // v0.13 vertical-line fixes (locked, see applyIntent)
         "enableGameFixes", "manualUserHacks", "alignSprite",
+        "enableCheats",
         "halfPixelOffset", "nativeScaling", "textureInsideRt",
     )
 
@@ -208,6 +215,17 @@ object ShellMode {
         startupVideo = intent.getBooleanExtra(
             ShellContract.EXTRA_STARTUP_VIDEO, false)
         userMuted = intent.getBooleanExtra(ShellContract.EXTRA_MUTED, false)
+        cheatsEnabled = intent.getBooleanExtra(
+            ShellContract.EXTRA_CHEATS_ENABLED, false)
+        cheatNames = intent.getStringArrayExtra(
+            ShellContract.EXTRA_CHEAT_NAMES) ?: emptyArray()
+        cheatEnabledNames = intent.getStringArrayExtra(
+            ShellContract.EXTRA_CHEAT_ENABLED_NAMES) ?: emptyArray()
+        bundledNames = intent.getStringArrayExtra(
+            ShellContract.EXTRA_BUNDLED_PATCH_NAMES) ?: emptyArray()
+        bundledEnabledNames = intent.getStringArrayExtra(
+            ShellContract.EXTRA_BUNDLED_PATCH_ENABLED_NAMES)
+            ?: emptyArray()
         if (token != 0L && token != videoToken) {
             // Fresh Play: any video from the previous session is
             // stale; tear it down before the new overlay attaches.
@@ -298,6 +316,8 @@ object ShellMode {
                     enableNoInterlacingPatches = false,
                     // v0.13 vertical lines: GameDB fixes on.
                     enableGameFixes = true,
+                    // v0.13 cheats master (launcher Cheats menu).
+                    enableCheats = cheatsEnabled,
                 ),
                 graphics = g.graphics.copy(
                     // v0.13 vertical lines: PS2 texture filtering
@@ -395,7 +415,10 @@ object ShellMode {
                 " textureFiltering=2 alignSprite=true halfPixelOffset=4" +
                 " nativeScaling=1 textureInsideRt=1 manualUserHacks=false" +
                 " enableGameFixes=true blending=1 autoProgressiveScan=false" +
-                " startupVideo=$startupVideo token=$sessionToken",
+                " startupVideo=$startupVideo token=$sessionToken" +
+                " cheats=$cheatsEnabled cheatNames=${cheatNames.size}" +
+                " cheatOn=${cheatEnabledNames.size}" +
+                " bundledOn=${bundledEnabledNames.size}",
         )
     }
 
@@ -539,6 +562,83 @@ object ShellMode {
             "@@SHELLPAD@@ strip-per-game-json blobs=" + edits.size +
                 " keys=" + SHELL_MANAGED_KEYS.size,
         )
+    }
+
+    /**
+     * v0.13 cheats: once the VM is up (serial/CRC known), write
+     * the launcher's per-cheat ON/OFF choices into the per-game
+     * [Cheats]/[Patches] Enable lists through the core's own
+     * setEnabledPatches, reload patches, and log the active
+     * count. Also cache the bundled patches database names for
+     * this serial so the launcher Cheats menu can list them.
+     * Called from the runtime boot path; runs on its own thread
+     * because reloadPatches blocks on the CPU thread.
+     */
+    fun applyCheatsAsync() {
+        if (!active) return
+        val token = sessionToken
+        Thread {
+            var waited = 0L
+            while (!NativeApp.hasActiveVM() && waited < 60_000L) {
+                Thread.sleep(250)
+                waited += 250
+            }
+            if (!NativeApp.hasActiveVM() || token != sessionToken) {
+                shellPadLog("@@SHELLPAD@@ cheats skipped vm-not-valid")
+                return@Thread
+            }
+            runCatching {
+                val serial = NativeApp.getGameSerial()
+                val crc = NativeApp.getGameCRC()
+                val okCheats = NativeApp.setEnabledPatches(
+                    true, cheatNames, cheatEnabledNames,
+                    emptyArray(), serial, crc)
+                val okBundled = if (bundledNames.isEmpty()) true else
+                    NativeApp.setEnabledPatches(
+                        false, bundledNames, bundledEnabledNames,
+                        emptyArray(), serial, crc)
+                val activeCount = NativeApp.reloadPatches()
+                shellPadLog(
+                    "@@SHELLPAD@@ cheats applied master=$cheatsEnabled" +
+                        " serial=$serial crc=$crc" +
+                        " names=${cheatNames.size}" +
+                        " on=${cheatEnabledNames.joinToString(",")}" +
+                        " bundledOn=${bundledEnabledNames.size}" +
+                        " writeOk=$okCheats/$okBundled" +
+                        " activeCheats=$activeCount")
+                cacheBundledPatchNames(serial)
+            }.onFailure {
+                shellPadLog("@@SHELLPAD@@ cheats failed ${it.message}")
+            }
+        }.start()
+    }
+
+    private fun cacheBundledPatchNames(serial: String?) {
+        if (serial.isNullOrBlank()) return
+        runCatching {
+            val pairs = NativeApp.getBundledPnachFiles(serial)
+                ?: return
+            val names = LinkedHashSet<String>()
+            var i = 1
+            while (i < pairs.size) {
+                val text = String(pairs[i], Charsets.UTF_8)
+                for (line in text.lineSequence()) {
+                    val t = line.trim()
+                    if (t.length > 2 && t.startsWith("[") &&
+                        t.endsWith("]")) {
+                        names.add(t.substring(1, t.length - 1).trim())
+                    }
+                }
+                i += 2
+            }
+            val activity = MainActivityRuntime.instance ?: return
+            val ext = activity.getExternalFilesDir(null) ?: return
+            java.io.File(ext, "tekken5-bundled-patches.txt")
+                .writeText(names.joinToString("\n"))
+            shellPadLog(
+                "@@SHELLPAD@@ bundled-patches serial=$serial" +
+                    " names=${names.size}")
+        }
     }
 
     /**
