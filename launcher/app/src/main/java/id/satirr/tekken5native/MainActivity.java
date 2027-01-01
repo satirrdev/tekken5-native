@@ -838,10 +838,11 @@ public class MainActivity extends Activity {
                     throw new IOException("Could not store the driver pack");
                 tmpDir = null;
                 prefs.edit().putString("graphics_driver_id", id).apply();
+                final String driverId = id;
                 ui.post(() -> {
                     showSettings();
                     alert("Graphics driver imported",
-                        "Installed and selected: " + id + ". It applies "
+                        "Installed and selected: " + driverId + ". It applies "
                         + "on the next Play (Vulkan). If the game fails "
                         + "to start with it, pick System default in "
                         + "Settings > Graphics Driver. Custom drivers "
