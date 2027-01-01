@@ -238,7 +238,7 @@ SettingsInterface* Host::GetSettingsInterface()
 // re-asserts its values once native is ready.
 static SettingsInterface* BaseLayerOrNull()
 {
-	return s_layered_settings_interface.GetLayer(LayeredSettingsInterface::LAYER_BASE);
+	return Host::GetSettingsInterface()->GetLayer(LayeredSettingsInterface::LAYER_BASE);
 }
 
 std::string Host::GetBaseStringSettingValue(const char* section, const char* key, const char* default_value /*= ""*/)
