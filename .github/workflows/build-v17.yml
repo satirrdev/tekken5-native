@@ -270,7 +270,7 @@ jobs:
           grep -q '@@PRESENT@@' armsx2-core/pcsx2/GS/Renderers/Common/GSRenderer.cpp
           grep -q 'throttleSkip' armsx2-core/pcsx2/GS/Renderers/Common/GSRenderer.cpp
           for pat in 'EXTRA_PERF_PRESET' '"Performance preset"' 'Mali low-end' \
-              'work together'; do
+              'together: the cap'; do
             grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.17 launcher missing: $pat"; exit 1; }
           done
           for pat in 'isMaliLowPreset' 'targetFpsFrameGen(targetPref)'; do
