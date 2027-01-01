@@ -49,7 +49,7 @@ import com.armsx2.R;
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
-        REQ_LSFG_DLL = 48, REQ_CHEAT = 49;
+        REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
     static final String VERSION = "0.14";
     static final int ACCENT = 0xFFD81E28;
 
@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         migrateV010Defaults();
         migrateV012Defaults();
+        migrateV014Renderer();
         buildHome();
     }
 
@@ -167,6 +168,24 @@ public class MainActivity extends Activity {
         if (!prefs.contains("startup_video"))
             ed.putBoolean("startup_video", true);
         ed.putBoolean("v010_defaults_migrated", true);
+        ed.apply();
+    }
+
+    /**
+     * v0.14: the user's phone (Mali-G57/Unisoc T615, stock driver)
+     * runs OpenGL smoother than Vulkan - newer device evidence
+     * beats the old Vulkan screenshot default. The migrated
+     * "Vulkan" default becomes "Auto": Auto resolves to OpenGL on
+     * stock Mali, Vulkan on Adreno or when a custom driver
+     * (MaliSX2/Turnip) is selected. An explicit later choice in
+     * Settings is stored after this one-time migration and stays.
+     */
+    void migrateV014Renderer() {
+        if (prefs.getBoolean("v014_renderer_migrated", false)) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        if ("Vulkan".equals(prefs.getString("renderer", null)))
+            ed.putString("renderer", "Auto");
+        ed.putBoolean("v014_renderer_migrated", true);
         ed.apply();
     }
 
@@ -554,7 +573,7 @@ public class MainActivity extends Activity {
 
     /** Effective Settings snapshot text (Diagnostics session record). */
     String settingsSnapshot() {
-        return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Vulkan"))
+        return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Auto"))
             + " \u00B7 Resolution " + resolutionPreset()
             + " (panel " + panelSize()[0] + "x" + panelSize()[1]
             + ", output " + PerfStats.resolutionOutputOverride(
@@ -608,6 +627,9 @@ public class MainActivity extends Activity {
         i.putExtra(ShellContract.EXTRA_SHELL, true);
         i.putExtra(ShellContract.EXTRA_BIOS_PATH, bios.getAbsolutePath());
         i.putExtra(ShellContract.EXTRA_RENDERER, coreRendererValue());
+        // v0.14 Graphics Driver: core LaunchExtras resolves this id
+        // against installed packs and falls back safely if missing.
+        i.putExtra("armsx2.driver", graphicsDriverId());
         i.putExtra(ShellContract.EXTRA_FAST_BOOT, prefs.getBoolean("fast_boot", true));
         i.putExtra(ShellContract.EXTRA_UPSCALE, coreUpscaleValue());
         i.putExtra(ShellContract.EXTRA_EE_CYCLE_RATE, coreEeCycleRateValue());
@@ -660,13 +682,192 @@ public class MainActivity extends Activity {
         startActivityForResult(i, REQ_RUNTIME);
     }
 
-    /** Settings renderer -> core renderer value ("auto"/"vulkan"/"opengl"). */
+    /** Settings renderer -> core renderer value. Auto (v0.14
+     *  default): OpenGL on stock Mali (user's Mali-G57/T615 runs
+     *  OpenGL smoother than stock Vulkan), Vulkan when a custom
+     *  driver (MaliSX2/Turnip) is selected or on Adreno. */
     String coreRendererValue() {
-        switch (PerfStats.rendererCode(prefs.getString("renderer", "Vulkan"))) {
+        switch (PerfStats.rendererCode(prefs.getString("renderer", "Auto"))) {
             case Armsx2Core.RENDERER_VULKAN: return "vulkan";
             case Armsx2Core.RENDERER_OPENGL: return "opengl";
-            default: return "auto";
+            default:
+                if (!"system".equals(graphicsDriverId())) return "vulkan";
+                String fam = GpuTier.family(GpuProbe.probe().renderer,
+                    GpuProbe.probe().vendor);
+                if ("Mali".equals(fam)) return "opengl";
+                if ("Adreno".equals(fam)) return "vulkan";
+                return "auto";
         }
+    }
+
+    // ---------- Graphics Driver (v0.14): Turnip / MaliSX2 / custom ----------
+    // The core already loads AdrenoTools-style packs from
+    // filesDir/drivers/<id>/ (meta.json + .so); our Settings is the
+    // only face. No driver binary is bundled: the user imports
+    // their own .zip. Turnip packs only fit Adreno, MaliSX2 only
+    // Mali; a mismatch is rejected with a clear message. Selecting
+    // a pack forwards its id via the armsx2.driver launch extra;
+    // the core falls back to the system driver if it cannot load.
+    String graphicsDriverId() {
+        String id = prefs.getString("graphics_driver_id", "system");
+        if (id == null || id.isEmpty()) return "system";
+        if (!"system".equals(id)
+                && !new File(new File(getFilesDir(), "drivers"), id).isDirectory())
+            return "system";
+        return id;
+    }
+    java.util.List<File> installedDriverDirs() {
+        java.util.List<File> out = new ArrayList<>();
+        File root = new File(getFilesDir(), "drivers");
+        File[] dirs = root.listFiles(File::isDirectory);
+        if (dirs != null) {
+            Arrays.sort(dirs, Comparator.comparing(File::getName));
+            for (File d : dirs)
+                if (new File(d, "meta.json").isFile()) out.add(d);
+        }
+        return out;
+    }
+    String driverMeta(File dir, String key) {
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(
+                new File(dir, "meta.json").toPath());
+            return new org.json.JSONObject(new String(b, "UTF-8"))
+                .optString(key, "");
+        } catch (Exception e) { return ""; }
+    }
+    String driverFamily(File dir) {
+        String hay = (dir.getName() + " " + driverMeta(dir, "name")
+            + " " + driverMeta(dir, "libraryName")).toLowerCase(Locale.US);
+        if (hay.contains("malisx2") || hay.contains("libmali")) return "Mali";
+        if (hay.contains("freedreno") || hay.contains("turnip")) return "Adreno";
+        return "";
+    }
+    String graphicsDriverStatus() {
+        String id = graphicsDriverId();
+        GpuProbe.Result gpu = GpuProbe.probe();
+        String fam = GpuTier.family(gpu.renderer, gpu.vendor);
+        if ("system".equals(id))
+            return "System default driver (" + fam + "). "
+                + ("Mali".equals(fam)
+                    ? "MaliSX2 packs fit this GPU; Turnip is Adreno-only."
+                    : "Adreno".equals(fam)
+                    ? "Turnip packs fit this GPU; MaliSX2 is Mali-only."
+                    : "Import a pack that matches your GPU.");
+        File dir = new File(new File(getFilesDir(), "drivers"), id);
+        String name = driverMeta(dir, "name");
+        return "Active: " + (name.isEmpty() ? id : name)
+            + " (" + driverFamily(dir) + " pack, Vulkan). "
+            + "If it fails to load, the core falls back to the "
+            + "system driver; pick System default here to undo.";
+    }
+    void pickDriverZip() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_DRIVER);
+    }
+    void importDriverZip(Uri uri) {
+        new Thread(() -> {
+            File tmpDir = null;
+            try {
+                String display = queryDisplayName(uri);
+                String base = display == null ? "custom-driver" : display;
+                if (base.toLowerCase(Locale.US).endsWith(".zip"))
+                    base = base.substring(0, base.length() - 4);
+                String id = base.replaceAll("[^A-Za-z0-9._-]", "_");
+                if (id.isEmpty()) id = "custom-driver";
+                File root = new File(getFilesDir(), "drivers");
+                root.mkdirs();
+                tmpDir = new File(root, id + ".part");
+                deleteRecursively(tmpDir);
+                tmpDir.mkdirs();
+                boolean hasMeta = false, hasSo = false;
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     java.util.zip.ZipInputStream zip =
+                         new java.util.zip.ZipInputStream(in)) {
+                    if (in == null) throw new IOException(
+                        "Could not open the selected file");
+                    java.util.zip.ZipEntry e;
+                    byte[] buf = new byte[65536];
+                    while ((e = zip.getNextEntry()) != null) {
+                        String name = e.getName();
+                        // Packs are flat: meta.json + .so at the root.
+                        String leaf = name.substring(name.lastIndexOf('/') + 1);
+                        if (leaf.isEmpty() || e.isDirectory()) continue;
+                        if (!leaf.equals("meta.json")
+                                && !leaf.endsWith(".so")) continue;
+                        File outFile = new File(tmpDir, leaf);
+                        try (OutputStream out = new BufferedOutputStream(
+                                new FileOutputStream(outFile))) {
+                            int n;
+                            while ((n = zip.read(buf)) > 0)
+                                out.write(buf, 0, n);
+                        }
+                        if (leaf.equals("meta.json")) hasMeta = true;
+                        if (leaf.endsWith(".so")) hasSo = true;
+                    }
+                }
+                if (!hasSo) throw new IOException(
+                    "That zip has no driver .so at its root. Pick an "
+                    + "AdrenoTools/MaliSX2/Turnip driver pack .zip "
+                    + "(meta.json + libvulkan_*.so).");
+                if (!hasMeta) {
+                    // Synthesize meta like the core does for packs
+                    // that omit it.
+                    String lib = "";
+                    File[] fs = tmpDir.listFiles();
+                    if (fs != null) for (File f : fs)
+                        if (f.getName().endsWith(".so")) lib = f.getName();
+                    String meta = "{\"name\":\"" + id
+                        + "\",\"libraryName\":\"" + lib + "\"}";
+                    java.nio.file.Files.write(
+                        new File(tmpDir, "meta.json").toPath(),
+                        meta.getBytes("UTF-8"));
+                }
+                String fam = driverFamily(tmpDir);
+                String gpuFam = GpuTier.family(GpuProbe.probe().renderer,
+                    GpuProbe.probe().vendor);
+                if (!fam.isEmpty() && !fam.equals(gpuFam))
+                    throw new IOException("This is a " + fam
+                        + " driver pack, but this phone's GPU is "
+                        + gpuFam + ". Turnip only works on Adreno, "
+                        + "MaliSX2 only on Mali. Nothing was installed.");
+                File dest = new File(root, id);
+                deleteRecursively(dest);
+                if (!tmpDir.renameTo(dest))
+                    throw new IOException("Could not store the driver pack");
+                tmpDir = null;
+                prefs.edit().putString("graphics_driver_id", id).apply();
+                ui.post(() -> {
+                    showSettings();
+                    alert("Graphics driver imported",
+                        "Installed and selected: " + id + ". It applies "
+                        + "on the next Play (Vulkan). If the game fails "
+                        + "to start with it, pick System default in "
+                        + "Settings > Graphics Driver. Custom drivers "
+                        + "can crash or break rendering; the system "
+                        + "driver is always the safe fallback.");
+                });
+            } catch (Exception e) {
+                if (tmpDir != null) deleteRecursively(tmpDir);
+                ui.post(() -> alert("Driver import failed",
+                    String.valueOf(e.getMessage())));
+            }
+        }).start();
+    }
+    void deleteRecursively(File f) {
+        if (f == null || !f.exists()) return;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteRecursively(k);
+        f.delete();
+    }
+    String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {}
+        return null;
     }
 
     /** Resolution preset -> core upscale multiplier (render height
@@ -869,6 +1070,7 @@ public class MainActivity extends Activity {
         else if (req == REQ_BIOS) importBios(uri);
         else if (req == REQ_LSFG_DLL) importLsfgDll(uri);
         else if (req == REQ_CHEAT) importCheatFile(uri);
+        else if (req == REQ_DRIVER) importDriverZip(uri);
         else if (req == REQ_BG) importArtwork(uri, true);
         else if (req == REQ_LOGO) importArtwork(uri, false);
     }
@@ -1132,7 +1334,84 @@ public class MainActivity extends Activity {
         GpuProbe.applyTierDefaults(prefs);
         GpuProbe.Result gpu = GpuProbe.probe();
         spinnerRow(gfx, "Renderer", "renderer",
-            new String[]{"Vulkan", "Auto", "OpenGL"}, "Vulkan");
+            new String[]{"Auto", "Vulkan", "OpenGL"}, "Auto");
+        TextView rendererNote = tv("Auto (default): OpenGL on "
+            + "stock Mali (smoother on Mali-G57/Unisoc T615), Vulkan "
+            + "on Adreno or when a custom driver below is selected. "
+            + "Pick Vulkan/OpenGL to force one.",
+            13, 0xFFBBBBBB, false);
+        rendererNote.setPadding(0, dp(4), 0, dp(6));
+        gfx.addView(rendererNote);
+        gfx.addView(tv("Graphics Driver", 15, Color.WHITE, true));
+        gfx.addView(tv(graphicsDriverStatus(), 13, 0xFFCCCCCC, false));
+        {
+            java.util.List<File> drivers = installedDriverDirs();
+            String[] labels = new String[drivers.size() + 1];
+            labels[0] = "System default";
+            for (int di = 0; di < drivers.size(); di++) {
+                String nm = driverMeta(drivers.get(di), "name");
+                labels[di + 1] = (nm.isEmpty()
+                    ? drivers.get(di).getName() : nm)
+                    + " (" + driverFamily(drivers.get(di)) + ")";
+            }
+            Spinner driverSpinner = new Spinner(this);
+            ArrayAdapter<String> driverAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, labels);
+            driverAdapter.setDropDownViewResource(
+                android.R.layout.simple_spinner_dropdown_item);
+            driverSpinner.setAdapter(driverAdapter);
+            int sel = 0;
+            for (int di = 0; di < drivers.size(); di++)
+                if (drivers.get(di).getName().equals(graphicsDriverId()))
+                    sel = di + 1;
+            driverSpinner.setSelection(sel);
+            driverSpinner.setOnItemSelectedListener(
+                new AdapterView.OnItemSelectedListener() {
+                    @Override public void onItemSelected(
+                            AdapterView<?> parent, View view,
+                            int pos, long id) {
+                        String pick = pos == 0 ? "system"
+                            : drivers.get(pos - 1).getName();
+                        if (!pick.equals(graphicsDriverId())) {
+                            prefs.edit().putString(
+                                "graphics_driver_id", pick).apply();
+                            showSettings();
+                        }
+                    }
+                    @Override public void onNothingSelected(
+                            AdapterView<?> parent) {}
+                });
+            gfx.addView(driverSpinner,
+                new LinearLayout.LayoutParams(-1, dp(50)));
+            Button importDriverBtn = btn("Import custom driver (.zip)",
+                0xFF1C1C20, Color.WHITE);
+            importDriverBtn.setOnClickListener(v -> pickDriverZip());
+            LinearLayout.LayoutParams idLp =
+                new LinearLayout.LayoutParams(-1, dp(50));
+            idLp.setMargins(0, dp(8), 0, dp(6));
+            gfx.addView(importDriverBtn, idLp);
+            if (!"system".equals(graphicsDriverId())) {
+                Button delDriverBtn = btn("Delete selected driver",
+                    Color.TRANSPARENT, 0xFFFF6B6B);
+                delDriverBtn.setOnClickListener(v -> {
+                    deleteRecursively(new File(
+                        new File(getFilesDir(), "drivers"),
+                        graphicsDriverId()));
+                    prefs.edit().putString(
+                        "graphics_driver_id", "system").apply();
+                    showSettings();
+                });
+                gfx.addView(delDriverBtn,
+                    new LinearLayout.LayoutParams(-1, dp(50)));
+            }
+            gfx.addView(tv("Turnip packs are Adreno-only, MaliSX2 "
+                + "packs are Mali-only; a pack for the wrong GPU is "
+                + "rejected. No driver is bundled - import your own "
+                + ".zip (meta.json + libvulkan_*.so). Custom drivers "
+                + "can crash or break rendering; System default is "
+                + "the safe fallback and applies on the next Play.",
+                13, 0xFFBBBBBB, false));
+        }
         spinnerRow(gfx, "Resolution", "resolution_preset",
             PerfStats.RESOLUTION_OPTIONS, PerfStats.RES_NATIVE_PS2);
         TextView resNote = tv("Resolution presets set the render "
@@ -1231,7 +1510,7 @@ public class MainActivity extends Activity {
         TextView note = tv("Detected GPU: "
             + (gpu.detected() ? gpu.renderer : "not detected yet")
             + " (tier " + GpuTier.tierName(gpu.tier()) + "). Vulkan is "
-            + "the default renderer; Auto lets the ARMSX2 core choose, "
+            + "Auto picks OpenGL on stock Mali and Vulkan on "
             + "and OpenGL is there if Vulkan misbehaves on your driver. "
             + "The app is fully offline and asks for no permissions.",
             13, 0xFFBBBBBB, false);
@@ -1487,6 +1766,8 @@ public class MainActivity extends Activity {
          .append("If buttons light up red but the game does not "
              + "react, check the @@SHELLPAD@@ lines below (extracted "
              + "from the whole emulog, not just its tail).\n");
+        s.append("Graphics driver: ").append(graphicsDriverStatus())
+         .append(" (id=").append(graphicsDriverId()).append(")\n");
         s.append("\nSETTINGS FORWARDED TO THE CORE AT PLAY\n");
         s.append(settingsSnapshot()).append('\n');
         appendSessionSection(s);

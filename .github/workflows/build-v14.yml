@@ -210,6 +210,10 @@ jobs:
             || { echo "ERROR: strip-only path missing"; exit 1; }
           grep -q 'crashLogTail' "$MAIN" \
             || { echo "ERROR: Diagnostics crash guard missing"; exit 1; }
+          for pat in 'Import custom driver (.zip)' 'graphics_driver_id' \
+              'migrateV014Renderer' 'armsx2.driver' 'Graphics Driver'; do
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: driver v0.14 missing: $pat"; exit 1; }
+          done
           echo "v0.14 verification OK"
 
       - name: Fetch shaderc third-party deps
