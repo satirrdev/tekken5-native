@@ -122,14 +122,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Tekken 5 Native v0.10: startup video played by our
-             launcher on Play, before the core starts. -->
-        <activity
-            android:name="id.satirr.tekken5native.StartupVideoActivity"
-            android:exported="false"
-            android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- Tekken 5 Native v0.13: no separate video activity; the
+             startup video preloads as an overlay inside the core
+             activity while the game boots behind it. -->
 
         <activity
             android:name=".BootSplashActivity"

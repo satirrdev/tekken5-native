@@ -39,6 +39,7 @@ object Ps2Sounds {
      * once they are in: a load that fails is tried again the next time PS2 Mode starts.
      */
     fun load(context: Context, biosFile: File) {
+        if (com.armsx2.shell.ShellMode.active) return
         val key = biosFile.absolutePath + ":" + biosFile.length()
         if (loadedFrom == key || loadingFrom == key) return
         loadingFrom = key
@@ -81,6 +82,7 @@ object Ps2Sounds {
     }
 
     fun play(sfx: Sfx) {
+        if (com.armsx2.shell.ShellMode.active) return
         if (!MenuSfx.enabled.value) return
         val name = when (sfx) {
             Sfx.CURSOR -> if (sideways) "side" else "step"
@@ -99,6 +101,7 @@ object Ps2Sounds {
      * Enter, a popup or the sleep chime the panel's sweeps, a slider or a page turned a step sideways.
      */
     fun playFor(event: MenuSfx.Event) {
+        if (com.armsx2.shell.ShellMode.active) return
         val name = when (event) {
             MenuSfx.Event.NAV -> if (sideways) "side" else "step"
             MenuSfx.Event.SELECT, MenuSfx.Event.SUBMENU, MenuSfx.Event.MENU_OPEN, MenuSfx.Event.RESET,

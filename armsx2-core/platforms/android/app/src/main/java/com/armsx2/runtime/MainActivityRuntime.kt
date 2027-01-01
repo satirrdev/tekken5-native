@@ -928,6 +928,37 @@ open class MainActivityRuntime : ComponentActivity() {
             autoProgressiveScanJob = null
         }
 
+        /**
+         * Shell overlay held-input re-assert (v0.13): a press made
+         * before the VM was valid is dropped natively and de-duped
+         * in PadOutputs, so a button held through boot would never
+         * land. Once the VM is valid, force-re-emit everything held
+         * a few times across pad re-init.
+         */
+        private fun startShellPadReassert() {
+            auxScope.launch {
+                var waited = 0L
+                while (!NativeApp.hasActiveVM() && waited < 30_000L) {
+                    delay(100)
+                    waited += 100
+                }
+                if (!NativeApp.hasActiveVM()) {
+                    com.armsx2.shell.ShellMode.shellPadLog(
+                        "@@SHELLPAD@@ reassert skipped vm-not-valid")
+                    return@launch
+                }
+                var elapsed = 0L
+                for (at in longArrayOf(0L, 500L, 2_000L, 5_000L)) {
+                    if (at > elapsed) delay(at - elapsed)
+                    elapsed = at
+                    if (!NativeApp.hasActiveVM()) return@launch
+                    com.armsx2.ui.touch.TouchControls.shellReassertHeld()
+                    com.armsx2.shell.ShellMode.shellPadLog(
+                        "@@SHELLPAD@@ reassert-held atMs=$at")
+                }
+            }
+        }
+
         fun start() {
             // Pre-boot memory card pass. Here rather than after the VM is up because the card file
             // is not open yet, so an unreadable card can still be put back before the game ever
@@ -985,8 +1016,18 @@ open class MainActivityRuntime : ComponentActivity() {
                     // The hold itself waits for the VM to come up. BIOS boots skip it, and so do
                     // arcade games, where Triangle+Cross are two of the cabinet's buttons.
                     val arcadeLaunch = com.armsx2.arcade.Arcade.isArcadeLaunch(m_szGamefile, currentGame.value)
-                    if (bootCfg.output.autoProgressiveScan && !arcadeLaunch)
+                    // Shell mode: no Triangle+Cross boot-hold ever,
+                    // whatever an inherited per-game/global pref says.
+                    if (bootCfg.output.autoProgressiveScan && !arcadeLaunch &&
+                        !com.armsx2.shell.ShellMode.active)
                         startAutoProgressiveScanHold()
+                    if (com.armsx2.shell.ShellMode.active) {
+                        com.armsx2.shell.ShellMode.shellPadLog(
+                            "@@SHELLPAD@@ boot autoProgressiveScan=" +
+                                bootCfg.output.autoProgressiveScan +
+                                " bootHold=false")
+                        startShellPadReassert()
+                    }
                     // Bank a copy of the cards this boot will mount, while they are still closed.
                     // Cheap and silent: it only writes when the card verifies AND its contents
                     // differ from the newest copy, so relaunching without saving costs nothing.
@@ -1152,9 +1193,27 @@ open class MainActivityRuntime : ComponentActivity() {
             runCatching {
                 val key = serial?.takeIf { it.isNotBlank() }
                 val overrides = key?.let { com.armsx2.config.ConfigStore.loadOverrides(it) }
-                if (key == null || overrides == null || overrides.length() == 0) {
+                // Shell mode stages even with NO per-game overrides:
+                // the staged rewrite is what strips inherited
+                // [Pad]/[Pad1..8] sections and InputProfileName out
+                // of the game's INI before the core loads it as the
+                // GAME layer above our BASE force. Skipping the
+                // stage when overrides were empty left that stale
+                // INI in charge - the v0.12 DualShock bug.
+                if (key == null ||
+                    (!com.armsx2.shell.ShellMode.active &&
+                        (overrides == null || overrides.length() == 0))) {
                     NativeApp.gameIniClearStage()
+                    if (com.armsx2.shell.ShellMode.active) {
+                        com.armsx2.shell.ShellMode.shellPadLog(
+                            "@@SHELLPAD@@ stage-per-game skipped key=$key")
+                    }
                     return
+                }
+                if (com.armsx2.shell.ShellMode.active) {
+                    com.armsx2.shell.ShellMode.shellPadLog(
+                        "@@SHELLPAD@@ stage-per-game key=$key overrides=" +
+                            (overrides?.length() ?: 0))
                 }
                 com.armsx2.config.ConfigStore.resolveForGame(key)
                     .stageGameSettingsIni(com.armsx2.config.ConfigStore.loadGlobal(), key)
@@ -1285,11 +1344,17 @@ open class MainActivityRuntime : ComponentActivity() {
                 // Controls), one person on a controller and one on the screen. Fixed here
                 // for the whole session, for the same reason: this is the only point port 2
                 // can be plugged in, so a mid-game switch would aim touch at an empty port.
-                val touchIsP2 = com.armsx2.ui.touch.TouchControls.touchPlayer.intValue == 1
+                // Shell mode: touch is always Player 1 and multitap
+                // is always off, whatever inherited prefs say (a
+                // warisan multitap/touch-P2 pref re-armed itself
+                // here after ShellMode forced BASE off).
+                val shell = com.armsx2.shell.ShellMode.active
+                val touchIsP2 = !shell &&
+                    com.armsx2.ui.touch.TouchControls.touchPlayer.intValue == 1
                 // A pad pinned to Player 2 needs port 2 even on its own.
-                val twoPads = connectedPadCount() >= 2 || touchIsP2 ||
+                val twoPads = !shell && (connectedPadCount() >= 2 || touchIsP2 ||
                     com.armsx2.input.PadRouter.hasDirectUsbPad(1) ||
-                    com.armsx2.input.PadRouter.player2Pinned(connectedGamepads().first)
+                    com.armsx2.input.PadRouter.player2Pinned(connectedGamepads().first))
                 NativeApp.setSetting("Pad2", "Type", "string", if (twoPads) "DualShock2" else "None")
                 if (twoPads) {
                     NativeApp.setSetting("Pad2", "AxisScale", "float", "1.33")
@@ -1307,7 +1372,16 @@ open class MainActivityRuntime : ComponentActivity() {
                 // still lands on a live slot; the Pad-tab toggle covers mid-session enable.
                 // This game's own value if it has one (currentGame is set by now), else global;
                 // the router follows it, so routing and the armed ports agree for this game.
-                val multitap = ControllerMappings.multitapEnabled()
+                val multitap = !shell && ControllerMappings.multitapEnabled()
+                if (shell) {
+                    com.armsx2.shell.ShellMode.shellPadLog(
+                        "@@SHELLPAD@@ apply-renderer-prefs multitap=false " +
+                            "touchIsP2=false pad2=None prefMultitap=" +
+                            ControllerMappings.multitapEnabled() +
+                            " prefTouchPlayer=" +
+                            com.armsx2.ui.touch.TouchControls
+                                .touchPlayer.intValue)
+                }
                 com.armsx2.input.PadRouter.multitapEnabled = multitap
                 if (multitap) {
                     NativeApp.setSetting("Pad", "MultitapPort1", "bool", "true")
@@ -3245,9 +3319,14 @@ open class MainActivityRuntime : ComponentActivity() {
         com.armsx2.ui.theme.LibraryChromePreferences.load()
         com.armsx2.ui.theme.LauncherOrientationPreferences.load()
         com.armsx2.ui.theme.LibraryBackgroundColorPreferences.load()
-        com.armsx2.LibraryMusic.load()
-        com.armsx2.PauseMusic.load()
-        com.armsx2.MenuSfx.load(applicationContext)
+        // Shell mode: frontend music/SFX never load (v0.13 leak fix).
+        if (!com.armsx2.shell.ShellMode.active) {
+            com.armsx2.LibraryMusic.load()
+            com.armsx2.PauseMusic.load()
+            com.armsx2.MenuSfx.load(applicationContext)
+        } else {
+            com.armsx2.shell.ShellMode.stopFrontendAudio()
+        }
         com.armsx2.ControllerSkinStore.load(applicationContext)
         // Low-battery / high-temperature banners. Registers for the sticky battery broadcast, so
         // there is no polling; the toggle lives in App settings.
@@ -3277,7 +3356,9 @@ open class MainActivityRuntime : ComponentActivity() {
         com.armsx2.ui.achievements.AchievementsViewModel.syncSoundVolume()
         // Seed the pad-router's multitap gate before any in-game input is dispatched, so
         // slot routing (2 vs 8 slots) is correct from the first controller event.
-        com.armsx2.input.PadRouter.multitapEnabled = ControllerMappings.multitapEnabled()
+        com.armsx2.input.PadRouter.multitapEnabled =
+            !com.armsx2.shell.ShellMode.active &&
+                ControllerMappings.multitapEnabled()
         com.armsx2.input.UsbRumble.start(this)
         // #394: watch for controller unplug / re-enumeration so a departed pad frees its slot (see
         // inputDeviceListener). Registered until onDestroy so a sleep/wake remove is caught even
@@ -3659,7 +3740,10 @@ open class MainActivityRuntime : ComponentActivity() {
                 // PS2 Mode, and its way out, play the BIOS's own music (Ps2Music) in the library's place.
                 val ps2Music = com.armsx2.ui.ps2.Ps2Mode.active.value || com.armsx2.ui.ps2.Ps2Shutdown.running.value
                 androidx.compose.runtime.LaunchedEffect(eState.value, com.armsx2.LibraryMusic.enabled.value, ps2Music) {
-                    if (com.armsx2.shell.ShellMode.active) return@LaunchedEffect
+                    if (com.armsx2.shell.ShellMode.active) {
+                        com.armsx2.shell.ShellMode.stopFrontendAudio()
+                        return@LaunchedEffect
+                    }
                     if (ps2Music) {
                         com.armsx2.LibraryMusic.stop(this@MainActivityRuntime)
                         return@LaunchedEffect
@@ -3707,7 +3791,10 @@ open class MainActivityRuntime : ComponentActivity() {
                 // Whether a game ran since PS2 Mode's music last played for its menus.
                 val ps2WasInGame = androidx.compose.runtime.remember { booleanArrayOf(false) }
                 androidx.compose.runtime.LaunchedEffect(pauseMenuUp, com.armsx2.PauseMusic.enabled.value, ps2Music, eState.value) {
-                    if (com.armsx2.shell.ShellMode.active) return@LaunchedEffect
+                    if (com.armsx2.shell.ShellMode.active) {
+                        com.armsx2.shell.ShellMode.stopFrontendAudio()
+                        return@LaunchedEffect
+                    }
                     if (ps2Music) {
                         // PS2 Mode's in-game menu plays the BIOS's main theme; the game plays alone.
                         com.armsx2.PauseMusic.stop()
@@ -6828,8 +6915,10 @@ open class MainActivityRuntime : ComponentActivity() {
         // audio below so the blip is heard as the device sleeps.
         if ((getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == false) {
             wasAsleep = true
-            com.armsx2.MenuSfx.play(com.armsx2.MenuSfx.Event.SLEEP)
+            if (!com.armsx2.shell.ShellMode.active)
+                com.armsx2.MenuSfx.play(com.armsx2.MenuSfx.Event.SLEEP)
         }
+        com.armsx2.shell.ShellMode.onHostPause()
         com.armsx2.navigation.UiNavigator.drawerOpen.value = false
         // Mark backgrounded BEFORE opening the overlay below. open() sets overlayVisible = true,
         // which re-fires the pause-music LaunchedEffect — and without this flag already false, that
@@ -6905,9 +6994,11 @@ open class MainActivityRuntime : ComponentActivity() {
         // Woke from a real sleep (paired with the onPause sleep chime): play the wake chime + a brief
         // top-left "Welcome Back!". A plain background return never set wasAsleep, so this only fires
         // after an actual screen-off sleep.
+        com.armsx2.shell.ShellMode.onHostResume()
         if (wasAsleep) {
             wasAsleep = false
-            com.armsx2.MenuSfx.play(com.armsx2.MenuSfx.Event.WAKE)
+            if (!com.armsx2.shell.ShellMode.active)
+                com.armsx2.MenuSfx.play(com.armsx2.MenuSfx.Event.WAKE)
             if (prefs.getBoolean("ui.hotkeyToasts", true))
                 com.armsx2.ui.WelcomeBanner.show(com.armsx2.i18n.I18n.get("app.welcomeBack"))
         }
@@ -6922,14 +7013,18 @@ open class MainActivityRuntime : ComponentActivity() {
         // full app restart (#398-adjacent report). start() rebuilds a released player — and
         // still just un-pauses a merely-paused one — while its own guards keep it a no-op
         // when the setting is off, a VM is running, or that other app is still playing.
-        com.armsx2.LibraryMusic.start(this)
+        if (!com.armsx2.shell.ShellMode.active)
+            com.armsx2.LibraryMusic.start(this)
+        else
+            com.armsx2.shell.ShellMode.stopFrontendAudio()
         // Back in the foreground: clear the background guard first, THEN restart the pause track if a
         // menu is still up. The LaunchedEffect won't do it — the overlay states didn't change while
         // we were away, so it never re-runs — and start() no-ops until foreground is true again.
         com.armsx2.PauseMusic.setForeground(true)
         com.armsx2.ui.ps2.Ps2Music.setForeground(true)
         com.armsx2.ui.ps2.Ps2CdAudio.setForeground(true)
-        if (WindowImpl.overlayVisible.value || WindowImpl.inGameScreen.value != null) {
+        if (!com.armsx2.shell.ShellMode.active &&
+            (WindowImpl.overlayVisible.value || WindowImpl.inGameScreen.value != null)) {
             com.armsx2.PauseMusic.start(this)
         }
     }

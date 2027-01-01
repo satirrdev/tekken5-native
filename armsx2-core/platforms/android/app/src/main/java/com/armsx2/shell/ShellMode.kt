@@ -7,10 +7,17 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.core.content.edit
 import com.armsx2.EmuState
 import com.armsx2.config.ConfigStore
@@ -22,7 +29,7 @@ import kr.co.iefriends.pcsx2.NativeApp
 import org.json.JSONObject
 
 /**
- * Tekken 5 Native shell mode (v0.10).
+ * Tekken 5 Native shell mode (v0.13).
  *
  * Our launcher (id.satirr.tekken5native.MainActivity, main process)
  * is the app's only entry point. This activity (com.armsx2.Main)
@@ -87,6 +94,57 @@ object ShellMode {
     @Volatile private var ctlOpacity: Int = 60
     @Volatile private var outputResolution: String = "auto"
     private var controlsView: TouchControlsView? = null
+    private var pauseButton: Button? = null
+
+    // v0.13 Target FPS + LSFG + startup-video preload state.
+    @Volatile private var targetFps: Int = 0
+    @Volatile private var lsfgDllPath: String = ""
+    @Volatile private var startupVideo: Boolean = false
+    @Volatile private var userMuted: Boolean = false
+    @Volatile private var videoPlaying: Boolean = false
+    @Volatile private var videoEnded: Boolean = false
+    @Volatile private var videoToken: Long = 0L
+    @Volatile private var hostPaused: Boolean = false
+    private var videoView: FrameLayout? = null
+    private var videoSurface: SurfaceView? = null
+    private var videoPlayer: MediaPlayer? = null
+    private var videoPrepared: Boolean = false
+    private var videoPositionMs: Int = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var videoWatchdog: Runnable? = null
+
+    /** One @@SHELLPAD@@ line to logcat AND emulog (COPY LOG). */
+    fun shellPadLog(line: String) {
+        android.util.Log.i("Tekken5Native", line)
+        runCatching { NativeApp.emulog(line) }
+    }
+
+    /**
+     * v0.13: ARMSX2 frontend audio (library/pause music, menu SFX,
+     * PS2-mode music/sounds) must never load or play in shell
+     * mode - it leaked over the game. Enabled flags are forced
+     * off in memory only (the user's frontend prefs are not
+     * rewritten) and anything already playing is stopped.
+     */
+    fun stopFrontendAudio() {
+        if (!active) return
+        runCatching {
+            com.armsx2.LibraryMusic.enabled.value = false
+            MainActivityRuntime.instance?.let {
+                com.armsx2.LibraryMusic.stop(it)
+            }
+        }
+        runCatching {
+            com.armsx2.PauseMusic.enabled.value = false
+            com.armsx2.PauseMusic.stop()
+        }
+        runCatching { com.armsx2.MenuSfx.enabled.value = false }
+        runCatching {
+            com.armsx2.ui.ps2.Ps2Music.enabled.value = false
+            com.armsx2.ui.ps2.Ps2Music.stop()
+        }
+        runCatching { com.armsx2.ui.ps2.Ps2CdAudio.stop() }
+    }
 
     /**
      * Settings keys our launcher owns; per-game overrides of these
@@ -108,6 +166,15 @@ object ShellMode {
         "frameLimitEnable", "nominalSpeedPercent",
         // v0.12 resolution preset surface cap (hwScaler forced 0)
         "hwScaler", "screenResOverride",
+        // v0.13: boot-hold must never re-arm from an inherited
+        // per-game/global value in shell mode.
+        "autoProgressiveScan",
+        // v0.13 Target FPS / LSFG (shell-owned every Play)
+        "fpsLimit", "lsfgEnabled", "lsfgMultiplier", "lsfgDllPath",
+        "lsfgTargetRate",
+        // v0.13 vertical-line fixes (locked, see applyIntent)
+        "enableGameFixes", "manualUserHacks", "alignSprite",
+        "halfPixelOffset", "nativeScaling", "textureInsideRt",
     )
 
     /**
@@ -120,6 +187,12 @@ object ShellMode {
     fun applyIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(ShellContract.EXTRA_SHELL, false) != true) return
         active = true
+        // v0.13: frontend audio off+stopped, and tell the native
+        // side shell mode is on so the per-game INI strip (Pad
+        // sections + InputProfileName) runs even when no staged
+        // settings exist for this boot.
+        stopFrontendAudio()
+        runCatching { NativeApp.setShellMode(true) }
         val token = intent.getLongExtra(ShellContract.EXTRA_SESSION_TOKEN, 0L)
         if (token != 0L && token != sessionToken) {
             // A fresh Play press: this is a new session, not a
@@ -128,6 +201,20 @@ object ShellMode {
             shellExited = false
         }
 
+        targetFps = intent.getIntExtra(ShellContract.EXTRA_TARGET_FPS, 0)
+            .takeIf { it == 30 || it == 45 || it == 60 || it == 90 || it == 120 }
+            ?: 0
+        lsfgDllPath = intent.getStringExtra(ShellContract.EXTRA_LSFG_DLL_PATH) ?: ""
+        startupVideo = intent.getBooleanExtra(
+            ShellContract.EXTRA_STARTUP_VIDEO, false)
+        userMuted = intent.getBooleanExtra(ShellContract.EXTRA_MUTED, false)
+        if (token != 0L && token != videoToken) {
+            // Fresh Play: any video from the previous session is
+            // stale; tear it down before the new overlay attaches.
+            teardownVideo(restoreAudio = false)
+            videoEnded = false
+            videoToken = token
+        }
         ctlLayout = intent.getStringExtra(ShellContract.EXTRA_CTL_LAYOUT) ?: ""
         ctlSize = intent.getIntExtra(ShellContract.EXTRA_CTL_SIZE, 100)
         ctlOpacity = intent.getIntExtra(ShellContract.EXTRA_CTL_OPACITY, 60)
@@ -162,9 +249,12 @@ object ShellMode {
         // screenshot on every Play.
         runCatching {
             val g = ConfigStore.loadGlobal()
-            val renderer = intent.getStringExtra(ShellContract.EXTRA_RENDERER)
-                ?.takeIf { it == "auto" || it == "vulkan" || it == "opengl" }
-                ?: "vulkan"
+            val frameGen = targetFps == 90 || targetFps == 120
+            // LSFG lives in the Vulkan present path only.
+            val renderer = if (frameGen) "vulkan" else
+                intent.getStringExtra(ShellContract.EXTRA_RENDERER)
+                    ?.takeIf { it == "auto" || it == "vulkan" || it == "opengl" }
+                    ?: "vulkan"
             val updated = g.copy(
                 cpu = g.cpu.copy(
                     eeCycleRate = intent.getIntExtra(
@@ -177,15 +267,28 @@ object ShellMode {
                 ),
                 frameLimit = g.frameLimit.copy(
                     frameLimitEnable = true,
+                    // Normal Speed 105% stays exactly as locked;
+                    // Target FPS never touches NominalScalar.
                     nominalSpeedPercent = 105,
-                    frameSkip = intent.getIntExtra(
-                        ShellContract.EXTRA_FRAME_SKIP, 1,
-                    ).coerceIn(0, 5),
+                    // Explicit Target FPS forces frame skipping
+                    // Off (launcher already sends effective value;
+                    // enforced again here so no stale extra can
+                    // reintroduce the fight).
+                    frameSkip = if (targetFps != 0) 0 else
+                        intent.getIntExtra(
+                            ShellContract.EXTRA_FRAME_SKIP, 1,
+                        ).coerceIn(0, 5),
+                    // 30/45 cap presented FPS; 60 Native and
+                    // 90/120 frame generation run uncapped.
+                    fpsLimit = if (targetFps == 30 || targetFps == 45)
+                        targetFps else 0,
                 ),
                 audio = g.audio.copy(
-                    audioMuted = intent.getBooleanExtra(
-                        ShellContract.EXTRA_MUTED, g.audio.audioMuted,
-                    ),
+                    // Startup-video preload: game muted while the
+                    // video plays, restored to the user's mute
+                    // choice when it ends/skips (endVideo).
+                    audioMuted = userMuted ||
+                        (startupVideo && !videoEnded),
                 ),
                 emuCore = g.emuCore.copy(
                     enableFastBoot = intent.getBooleanExtra(
@@ -193,17 +296,39 @@ object ShellMode {
                     ),
                     enableWideScreenPatches = false,
                     enableNoInterlacingPatches = false,
+                    // v0.13 vertical lines: GameDB fixes on.
+                    enableGameFixes = true,
                 ),
                 graphics = g.graphics.copy(
-                    textureFiltering = 1, // Bilinear (Forced)
+                    // v0.13 vertical lines: PS2 texture filtering
+                    // (2), not Bilinear Forced (1).
+                    textureFiltering = 2, // PS2
                     hwMipmap = true,
-                    accurateBlendingUnit = 1, // Basic
+                    accurateBlendingUnit = 1, // Basic (unchanged)
                     texturePreloading = 2, // Full
                     displayBilinear = 1, // Smooth
+                    // v0.13 LSFG: only for 90/120, x2, target rate
+                    // = target. Enabled even without a DLL so the
+                    // core's LSFG OSD line states the reason
+                    // (unavailable) instead of staying silent; the
+                    // shell log below names the exact cause.
+                    lsfgEnabled = frameGen,
+                    lsfgMultiplier = if (frameGen) 2 else g.graphics.lsfgMultiplier,
+                    lsfgDllPath = lsfgDllPath,
+                    lsfgTargetRate = if (frameGen) targetFps else 0,
                 ),
                 hwFixes = g.hwFixes.copy(
                     triFilter = 0, // Off
                     maxAnisotropy = 0, // Off
+                    // v0.13 vertical-line fixes, locked. Manual
+                    // user hacks stay off; Android individual
+                    // hardware fixes apply these regardless
+                    // (AndroidIndividualHardwareFixes in applyTo).
+                    manualUserHacks = false,
+                    alignSprite = true,
+                    halfPixelOffset = 4, // Native
+                    nativeScaling = 1,
+                    textureInsideRt = 1,
                 ),
                 output = g.output.copy(
                     renderer = renderer,
@@ -216,6 +341,8 @@ object ShellMode {
                     fmvAspectRatio = 0, // Off
                     stretchY = 100,
                     orientation = 1, // landscape, like our launcher
+                    // No Triangle+Cross boot-hold in shell mode.
+                    autoProgressiveScan = false,
                     // v0.12 resolution preset: cap the present
                     // surface at the preset height (hardware
                     // composer upscales the last step) instead of
@@ -225,7 +352,10 @@ object ShellMode {
                     screenResOverride = outputResolution,
                 ),
                 osd = g.osd.copy(
-                    osdShowFps = intent.getBooleanExtra(
+                    // Presented-FPS OSD: explicit Target FPS forces
+                    // the counter on (LSFG line shows the presented
+                    // rate for 90/120; cap annotation for 30/45).
+                    osdShowFps = targetFps != 0 || intent.getBooleanExtra(
                         ShellContract.EXTRA_FPS_COUNTER, g.osd.osdShowFps,
                     ),
                 ),
@@ -245,7 +375,27 @@ object ShellMode {
                 "fastBoot=${intent.getBooleanExtra(ShellContract.EXTRA_FAST_BOOT, true)} " +
                 "outputRes=$outputResolution ctlLayout=" +
                 (if (ctlLayout.isEmpty()) "default" else "custom") +
-                " ctlSize=$ctlSize ctlOpacity=$ctlOpacity",
+                " ctlSize=$ctlSize ctlOpacity=$ctlOpacity" +
+                " targetFps=$targetFps startupVideo=$startupVideo" +
+                " userMuted=$userMuted",
+        )
+        shellPadLog(
+            "@@SHELLPAD@@ apply-intent targetFps=$targetFps " +
+                "frameSkipEffective=" +
+                (if (targetFps != 0) 0 else
+                    intent.getIntExtra(ShellContract.EXTRA_FRAME_SKIP, 1)) +
+                " fpsLimit=" +
+                (if (targetFps == 30 || targetFps == 45) targetFps else 0) +
+                " lsfg=" + (targetFps == 90 || targetFps == 120) +
+                " lsfgDll=" + when {
+                    lsfgDllPath.isEmpty() -> "none-imported"
+                    java.io.File(lsfgDllPath).isFile() -> "imported"
+                    else -> "missing-file"
+                } +
+                " textureFiltering=2 alignSprite=true halfPixelOffset=4" +
+                " nativeScaling=1 textureInsideRt=1 manualUserHacks=false" +
+                " enableGameFixes=true blending=1 autoProgressiveScan=false" +
+                " startupVideo=$startupVideo token=$sessionToken",
         )
     }
 
@@ -281,14 +431,35 @@ object ShellMode {
             NativeApp.setSetting("Pad1", "Type", "string", "DualShock2")
             NativeApp.setSetting("Pad1", "AxisScale", "float", "1.33")
             NativeApp.setSetting("Pad1", "ButtonDeadzone", "float", "0")
+            NativeApp.setSetting("Pad1", "Deadzone", "float", "0")
+            // v0.13: BASE layer alone was not enough - the per-game
+            // GAME layer and an InputProfileName INPUT layer sat
+            // above it. Those are stripped natively before load
+            // (OWNED_GAME_INI_SECTIONS + shell strip); here every
+            // other slot is forced off in BASE too, multitap
+            // included, whatever inherited prefs say.
+            for (slot in 2..8) {
+                NativeApp.setSetting("Pad$slot", "Type", "string", "None")
+                NativeApp.setSetting("Pad$slot", "Deadzone", "float", "0")
+                NativeApp.setSetting("Pad$slot", "AxisScale", "float", "1.33")
+                NativeApp.setSetting("Pad$slot", "ButtonDeadzone", "float", "0")
+            }
             NativeApp.setSetting("Pad", "MultitapPort1", "bool", "false")
             NativeApp.setSetting("Pad", "MultitapPort2", "bool", "false")
             NativeApp.commitSettings()
-            android.util.Log.i(
-                "Tekken5Native",
-                "pad config forced: Pad1=DualShock2 multitap off; " +
-                    "last overlay input: " + CorePadInput.lastInput +
-                    " events=" + CorePadInput.inputEvents,
+            // Startup-video mute race: applyTo just pushed the
+            // global mute; re-assert the video state on top.
+            if (startupVideo) {
+                runCatching {
+                    NativeApp.setAudioMuted(!videoEnded || userMuted)
+                }
+            }
+            shellPadLog(
+                "@@SHELLPAD@@ apply-native-defaults Pad1=DualShock2 " +
+                    "Pad2-8=None multitap=off touchPlayer=0 " +
+                    "lastInput=" + CorePadInput.lastInput +
+                    " events=" + CorePadInput.inputEvents +
+                    " videoPlaying=$videoPlaying videoEnded=$videoEnded",
             )
         }.onFailure {
             android.util.Log.w("Tekken5Native", "shell native defaults failed", it)
@@ -324,6 +495,7 @@ object ShellMode {
             return
         }
         shellExited = true
+        teardownVideo(restoreAudio = false)
         padInput?.releaseAll()
         runCatching {
             val clean = Intent(activity.intent)
@@ -363,51 +535,280 @@ object ShellMode {
                 for ((key, value) in edits) putString(key, value)
             }
         }
+        shellPadLog(
+            "@@SHELLPAD@@ strip-per-game-json blobs=" + edits.size +
+                " keys=" + SHELL_MANAGED_KEYS.size,
+        )
     }
 
     /**
      * Attach our DualShock 2 touch overlay (plus a small pause
-     * button) over the game surface. Call after setContent so the
-     * overlay sits on top of the Compose content.
+     * button, plus the startup-video preload overlay when
+     * enabled) over the game surface. Call after setContent so
+     * the overlay sits on top of the Compose content.
+     *
+     * v0.13 parent-aware: on activity recreate the views can
+     * still be parented to the dead activity; the old code saw
+     * controlsView != null, brought it to front in the dead
+     * window, and the new activity had no overlay at all. Any
+     * view whose parent is not this activity's content is
+     * detached and re-added here.
      */
     fun attachOverlay(activity: Activity) {
         if (!active) return
-        if (controlsView != null) {
-            // Already attached (activity recreated in-process):
-            // restyle and keep it on top instead of stacking a
-            // second overlay.
-            controlsView?.setControlStyle(ctlSize, ctlOpacity, ctlLayout)
-            controlsView?.bringToFront()
-            return
+        val content = activity.findViewById<ViewGroup>(
+            android.R.id.content)
+        fun ensureAttached(view: View, lp: FrameLayout.LayoutParams) {
+            val parent = view.parent as? ViewGroup
+            if (parent === content) {
+                view.bringToFront()
+                return
+            }
+            parent?.removeView(view)
+            activity.addContentView(view, lp)
         }
-        val input = CorePadInput()
-        padInput = input
-        val controls = TouchControlsView(activity)
-        controls.setListener(input)
-        controls.isClickable = true
-        controls.setControlStyle(ctlSize, ctlOpacity, ctlLayout)
-        controlsView = controls
-        activity.addContentView(
-            controls,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
+        val full = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        var controls = controlsView
+        if (controls == null) {
+            val input = CorePadInput()
+            padInput = input
+            controls = TouchControlsView(activity)
+            controls.setListener(input)
+            controls.isClickable = true
+            controlsView = controls
+        }
+        controls.setControlStyle(ctlSize, ctlOpacity, ctlLayout)
+        ensureAttached(controls, full)
         val density = activity.resources.displayMetrics.density
-        val pause = Button(activity)
-        pause.text = "\u275A\u275A"
-        pause.setTextColor(Color.WHITE)
-        pause.textSize = 15f
-        pause.setBackgroundColor(0x66000000)
+        var pause = pauseButton
+        if (pause == null) {
+            pause = Button(activity)
+            pause.text = "\u275A\u275A"
+            pause.setTextColor(Color.WHITE)
+            pause.textSize = 15f
+            pause.setBackgroundColor(0x66000000)
+            pauseButton = pause
+        }
         pause.setOnClickListener { showPauseDialog(activity) }
         val lp = FrameLayout.LayoutParams(
-            (56 * density).toInt(), (44 * density).toInt(), Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            (56 * density).toInt(), (44 * density).toInt(),
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
         )
         lp.topMargin = (10 * density).toInt()
-        activity.addContentView(pause, lp)
+        ensureAttached(pause, lp)
         controls.bringToFront()
         pause.bringToFront()
+        shellPadLog(
+            "@@SHELLPAD@@ attach-overlay parent-ok=" +
+                (controls.parent === content) +
+                " startupVideo=$startupVideo videoEnded=$videoEnded",
+        )
+        // Startup video preloads over the booting game; controls
+        // stay hidden until it ends/skips.
+        if (startupVideo && !videoEnded && !shellExited) {
+            attachVideoOverlay(activity, content)
+        } else {
+            setControlsVisible(true)
+        }
+    }
+
+    private fun setControlsVisible(visible: Boolean) {
+        val v = if (visible) View.VISIBLE else View.GONE
+        controlsView?.visibility = v
+        pauseButton?.visibility = v
+    }
+
+    // ---- Startup video preload (v0.13) ----
+    // The core activity boots the game behind this overlay; the
+    // game is muted while the video plays and unmuted to the
+    // user's choice when it finishes/skips, landing straight
+    // in-game. Tap skips, Back exits (showPauseDialog), a 15 s
+    // watchdog and any playback error end the video, never the
+    // game. Callbacks carry the session token so a stale video
+    // from a previous Play can never touch the new session.
+
+    private fun attachVideoOverlay(activity: Activity, content: ViewGroup) {
+        var root = videoView
+        if (root == null) {
+            root = FrameLayout(activity)
+            root.setBackgroundColor(Color.BLACK)
+            val surface = SurfaceView(activity)
+            videoSurface = surface
+            root.addView(surface, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER,
+            ))
+            val hint = TextView(activity)
+            hint.text = "Tap to skip"
+            hint.setTextColor(0xAAFFFFFF.toInt())
+            hint.textSize = 13f
+            val density = activity.resources.displayMetrics.density
+            val hintLp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            )
+            hintLp.setMargins(0, 0, (20 * density).toInt(),
+                (16 * density).toInt())
+            root.addView(hint, hintLp)
+            videoView = root
+            surface.holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    startVideoPlayback(activity, holder)
+                }
+                override fun surfaceChanged(holder: SurfaceHolder,
+                    format: Int, width: Int, height: Int) {}
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    runCatching { videoPlayer?.setSurface(null) }
+                }
+            })
+        }
+        val token = videoToken
+        root.setOnClickListener { endVideo(token, "skip") }
+        val parent = root.parent as? ViewGroup
+        if (parent !== content) {
+            parent?.removeView(root)
+            activity.addContentView(root, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ))
+        }
+        root.bringToFront()
+        setControlsVisible(false)
+        videoPlaying = true
+        runCatching { NativeApp.setAudioMuted(true) }
+        videoWatchdog?.let { mainHandler.removeCallbacks(it) }
+        val watchdog = Runnable { endVideo(token, "watchdog") }
+        videoWatchdog = watchdog
+        mainHandler.postDelayed(watchdog, 15_000)
+        shellPadLog("@@SHELLPAD@@ startup-video overlay token=$token")
+        // Surface may already exist (recreate re-attach).
+        val holder = videoSurface?.holder
+        if (holder?.surface?.isValid == true && videoPlayer == null) {
+            startVideoPlayback(activity, holder)
+        }
+    }
+
+    private fun startVideoPlayback(activity: Activity,
+            holder: SurfaceHolder) {
+        if (!videoPlaying || shellExited || videoPlayer != null) return
+        val token = videoToken
+        runCatching {
+            val player = MediaPlayer()
+            videoPlayer = player
+            activity.assets.openFd("startup.mp4").use { afd ->
+                player.setDataSource(afd.fileDescriptor,
+                    afd.startOffset, afd.length)
+            }
+            player.setSurface(holder.surface)
+            player.setOnPreparedListener { mp ->
+                videoPrepared = true
+                fitVideoSurface(activity, mp.videoWidth, mp.videoHeight)
+                if (videoPositionMs > 0) {
+                    runCatching { mp.seekTo(videoPositionMs) }
+                }
+                if (videoPlaying && !hostPaused && token == videoToken) {
+                    runCatching { mp.start() }
+                }
+            }
+            player.setOnCompletionListener { endVideo(token, "complete") }
+            player.setOnErrorListener { _, _, _ ->
+                endVideo(token, "error")
+                true
+            }
+            player.prepareAsync()
+        }.onFailure { endVideo(token, "error") }
+    }
+
+    private fun fitVideoSurface(activity: Activity,
+            videoW: Int, videoH: Int) {
+        val surface = videoSurface ?: return
+        if (videoW <= 0 || videoH <= 0) return
+        val dm = activity.resources.displayMetrics
+        val scale = maxOf(dm.widthPixels.toFloat() / videoW,
+            dm.heightPixels.toFloat() / videoH)
+        surface.layoutParams = FrameLayout.LayoutParams(
+            Math.round(videoW * scale), Math.round(videoH * scale),
+            Gravity.CENTER,
+        )
+    }
+
+    /** Video finished/skipped/failed: reveal the game, unmute. */
+    private fun endVideo(token: Long, why: String) {
+        if (token != videoToken || videoEnded) return
+        videoEnded = true
+        teardownVideo(restoreAudio = true)
+        setControlsVisible(true)
+        shellPadLog("@@SHELLPAD@@ startup-video end why=$why " +
+            "userMuted=$userMuted")
+    }
+
+    private fun teardownVideo(restoreAudio: Boolean) {
+        videoWatchdog?.let { mainHandler.removeCallbacks(it) }
+        videoWatchdog = null
+        videoPlaying = false
+        videoPrepared = false
+        videoPlayer?.let { player ->
+            runCatching {
+                if (player.isPlaying) {
+                    videoPositionMs = player.currentPosition
+                }
+            }
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        videoPlayer = null
+        videoView?.let { root ->
+            (root.parent as? ViewGroup)?.removeView(root)
+        }
+        videoView = null
+        videoSurface = null
+        if (restoreAudio) {
+            runCatching { NativeApp.setAudioMuted(userMuted) }
+            // Keep the persisted global in step so a later settings
+            // reload cannot re-mute a game the video already freed.
+            runCatching {
+                val g = ConfigStore.loadGlobal()
+                if (g.audio.audioMuted != userMuted) {
+                    ConfigStore.saveGlobal(
+                        g.copy(audio = g.audio.copy(audioMuted = userMuted)))
+                }
+            }
+        }
+    }
+
+    /** Host paused (Home/sleep): pause the video with the game. */
+    fun onHostPause() {
+        if (!active) return
+        hostPaused = true
+        if (videoPlaying && videoPrepared) {
+            runCatching {
+                videoPlayer?.let {
+                    if (it.isPlaying) {
+                        videoPositionMs = it.currentPosition
+                        it.pause()
+                    }
+                }
+            }
+        }
+        stopFrontendAudio()
+    }
+
+    /** Host resumed: video continues; frontend audio stays off. */
+    fun onHostResume() {
+        if (!active) return
+        hostPaused = false
+        stopFrontendAudio()
+        if (videoPlaying && videoPrepared && !shellExited) {
+            runCatching { videoPlayer?.start() }
+        }
+        // Held buttons across a Home/sleep cycle re-assert too.
+        runCatching {
+            com.armsx2.ui.touch.TouchControls.shellReassertHeld()
+        }
     }
 
     /**
@@ -419,6 +820,11 @@ object ShellMode {
      */
     fun showPauseDialog(activity: Activity) {
         if (!active || activity.isFinishing) return
+        // Back during the startup video exits to the launcher.
+        if (videoPlaying) {
+            exitToLauncher(activity)
+            return
+        }
         if (shellExited) {
             exitToLauncher(activity)
             return

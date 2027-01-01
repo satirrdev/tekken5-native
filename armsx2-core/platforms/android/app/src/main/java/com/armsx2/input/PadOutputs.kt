@@ -81,9 +81,28 @@ internal class PadOutputs(
         }
     }
 
+    /**
+     * Re-emit every held output at its current value, forced past
+     * the de-dupe. A press emitted before the VM was valid is
+     * dropped natively (applyPadButton bails on !HasValidVM) and
+     * the de-dupe would then swallow the still-held button for
+     * ever; the shell calls this once the VM is up (and a few
+     * times after, across pad re-init) so held input lands.
+     */
+    @Synchronized
+    fun reassertHeld() {
+        outputs.values.forEach { it.update(force = true) }
+    }
+
     @Synchronized
     fun clear() {
+        // Emit a release for everything held BEFORE dropping the
+        // bookkeeping. The old clear() only emptied the map, so a
+        // button held across a reset stayed pressed natively with
+        // nothing left that could ever release it.
+        val held = outputs.values.toList()
         outputs.clear()
+        held.forEach { it.held.clear(); it.update(force = true) }
         clearModifiers()
     }
 }

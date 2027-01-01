@@ -70,6 +70,95 @@ public final class PerfStats {
         return v == 0 ? "off" : String.valueOf(v);
     }
 
+    // Target FPS pref "target_fps" (v0.13). Off is the default and
+    // keeps every v0.12 behaviour (frame skipping as chosen, no
+    // presented-FPS cap, no frame generation). An explicit target
+    // overrides the effective frame skipping to Off (the Settings
+    // UI says so): capping or generating presented frames while
+    // also presenting 1 of every N+1 would fight itself.
+    //   30 / 45  -> FrameLimitSettings.fpsLimit cap (presented FPS
+    //               cap; emulation speed/NominalScalar untouched,
+    //               so Normal Speed 105% stays exactly as locked)
+    //   60       -> "60 (Native)": fpsLimit = 0 (no cap; the game
+    //               already targets ~60), frame skipping Off
+    //   90 / 120 -> Experimental Frame Generation: LSFG in the
+    //               Vulkan present path, target rate = the target,
+    //               multiplier x2, fpsLimit = 0. Needs the user's
+    //               own Lossless.dll (imported in Settings) and a
+    //               supported GPU (Adreno 7xx+, Adreno 6xx on
+    //               Turnip, or Mali on malisx2; stock Mali is not
+    //               supported) and a panel that can show it (a
+    //               60 Hz panel cannot display 90/120). Without
+    //               those the core says so on its LSFG OSD line
+    //               and in Diagnostics; nothing is faked.
+    public static final String TARGET_FPS_OFF = "Off";
+    public static final String TARGET_FPS_60 = "60 (Native)";
+    public static final String TARGET_FPS_90 =
+        "90 (Experimental Frame Generation)";
+    public static final String TARGET_FPS_120 =
+        "120 (Experimental Frame Generation)";
+    public static final String[] TARGET_FPS_OPTIONS = {
+        TARGET_FPS_OFF, "30", "45", TARGET_FPS_60,
+        TARGET_FPS_90, TARGET_FPS_120,
+    };
+
+    /** Target FPS value 0 (Off) / 30 / 45 / 60 / 90 / 120. */
+    public static int targetFpsValue(String pref) {
+        if (pref == null) return 0;
+        switch (pref.trim()) {
+            case "30": return 30;
+            case "45": return 45;
+            case TARGET_FPS_60: case "60": return 60;
+            case TARGET_FPS_90: case "90": return 90;
+            case TARGET_FPS_120: case "120": return 120;
+            default: return 0; // Off and anything unknown
+        }
+    }
+
+    public static String targetFpsLabel(String pref) {
+        switch (targetFpsValue(pref)) {
+            case 30: return "30";
+            case 45: return "45";
+            case 60: return TARGET_FPS_60;
+            case 90: return TARGET_FPS_90;
+            case 120: return TARGET_FPS_120;
+            default: return TARGET_FPS_OFF;
+        }
+    }
+
+    /** Presented-FPS cap for a target: 30/45 cap, everything else 0. */
+    public static int targetFpsLimit(String pref) {
+        int t = targetFpsValue(pref);
+        return (t == 30 || t == 45) ? t : 0;
+    }
+
+    /** True for the LSFG frame-generation targets (90/120). */
+    public static boolean targetFpsFrameGen(String pref) {
+        int t = targetFpsValue(pref);
+        return t == 90 || t == 120;
+    }
+
+    /** LSFG target output rate: the target for 90/120, else 0. */
+    public static int targetFpsLsfgRate(String pref) {
+        return targetFpsFrameGen(pref) ? targetFpsValue(pref) : 0;
+    }
+
+    /** LSFG multiplier: x2 for frame generation, else 0 (off). */
+    public static int targetFpsLsfgMultiplier(String pref) {
+        return targetFpsFrameGen(pref) ? 2 : 0;
+    }
+
+    /**
+     * Effective frame skipping for a target: any explicit target
+     * forces Off (0), whatever the Frame skipping setting says;
+     * Off keeps the user's frame-skip choice.
+     */
+    public static int effectiveFrameSkip(String targetPref,
+            String frameSkipPref) {
+        return targetFpsValue(targetPref) != 0
+            ? 0 : frameSkipValue(frameSkipPref);
+    }
+
     // Aspect ratio pref "aspect_ratio" (v0.10): labels below map to
     // OutputSettings.aspectRatio codes (0 Stretch, 1 Auto, 2 4:3,
     // 3 16:9). Default Stretch (Fill Screen).

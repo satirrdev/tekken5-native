@@ -88,6 +88,7 @@ object PauseMusic {
         java.io.File(context.filesDir, "pause_music_custom")
 
     fun load() {
+        if (com.armsx2.shell.ShellMode.active) { enabled.value = false; return }
         enabled.value = MainActivityRuntime.prefs.getBoolean(EnabledKey, true)
         volumePercent.value = MainActivityRuntime.prefs.getInt(VolumeKey, DefaultVolumePercent)
         customName.value = MainActivityRuntime.prefs.getString(CustomNameKey, null)
@@ -153,6 +154,7 @@ object PauseMusic {
      * ignored — and those attributes are what make Android treat this as media.
      */
     fun start(context: Context) {
+        if (com.armsx2.shell.ShellMode.active) return
         if (!enabled.value || !foreground) return
         // PS2 Mode's in-game menu plays the BIOS's main theme instead (Ps2Music).
         if (com.armsx2.ui.ps2.Ps2Mode.active.value) return

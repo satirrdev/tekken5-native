@@ -30,6 +30,36 @@ public class PerfStatsTest {
         check("1".equals(PerfStats.frameSkipJson("Auto")), "json auto=1");
         check("3".equals(PerfStats.frameSkipJson("3")), "json 3");
 
+        // Target FPS (v0.13): Off default, 30/45 cap, 60 native
+        // (no cap), 90/120 LSFG x2; explicit target forces frame
+        // skipping Off.
+        check(PerfStats.targetFpsValue(null) == 0, "target null=Off");
+        check(PerfStats.targetFpsValue("Off") == 0, "target Off");
+        check(PerfStats.targetFpsValue("bogus") == 0, "target bogus=Off");
+        check(PerfStats.targetFpsValue("30") == 30, "target 30");
+        check(PerfStats.targetFpsValue("45") == 45, "target 45");
+        check(PerfStats.targetFpsValue(PerfStats.TARGET_FPS_60) == 60, "target 60 native");
+        check(PerfStats.targetFpsValue(PerfStats.TARGET_FPS_90) == 90, "target 90 fg");
+        check(PerfStats.targetFpsValue(PerfStats.TARGET_FPS_120) == 120, "target 120 fg");
+        check(PerfStats.targetFpsLimit("30") == 30, "fpsLimit 30");
+        check(PerfStats.targetFpsLimit("45") == 45, "fpsLimit 45");
+        check(PerfStats.targetFpsLimit(PerfStats.TARGET_FPS_60) == 0, "fpsLimit 60=0");
+        check(PerfStats.targetFpsLimit(PerfStats.TARGET_FPS_90) == 0, "fpsLimit 90=0");
+        check(PerfStats.targetFpsLimit("Off") == 0, "fpsLimit Off=0");
+        check(!PerfStats.targetFpsFrameGen("45"), "45 not framegen");
+        check(PerfStats.targetFpsFrameGen(PerfStats.TARGET_FPS_90), "90 framegen");
+        check(PerfStats.targetFpsLsfgRate(PerfStats.TARGET_FPS_120) == 120, "lsfg rate 120");
+        check(PerfStats.targetFpsLsfgRate("30") == 0, "lsfg rate 30=0");
+        check(PerfStats.targetFpsLsfgMultiplier(PerfStats.TARGET_FPS_90) == 2, "lsfg x2");
+        check(PerfStats.targetFpsLsfgMultiplier("Off") == 0, "lsfg mult Off=0");
+        check(PerfStats.effectiveFrameSkip("Off", "1") == 1, "skip kept when target Off");
+        check(PerfStats.effectiveFrameSkip("30", "1") == 0, "skip forced Off at 30");
+        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_60, "3") == 0, "skip forced Off at 60");
+        check(PerfStats.effectiveFrameSkip(PerfStats.TARGET_FPS_120, "1") == 0, "skip forced Off at 120");
+        check(PerfStats.TARGET_FPS_OPTIONS.length == 6
+            && PerfStats.TARGET_FPS_OFF.equals(PerfStats.TARGET_FPS_OPTIONS[0]),
+            "target options Off first");
+
         // Upscale (v0.10): 0.25x..8x, default 1x; old "Auto" = 1x.
         check(PerfStats.upscaleValue("0.25x") == 0.25f, "upscale 0.25");
         check(PerfStats.upscaleValue("1.25x") == 1.25f, "upscale 1.25");

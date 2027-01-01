@@ -95,15 +95,25 @@ public final class CorePadInput implements TouchControlsView.Listener {
                 .shellPadSet(code, down, down ? FULL : 0);
             if (down && !loggedFirstPress) {
                 loggedFirstPress = true;
-                Log.i("Tekken5Native", "pad input: first press " + name
-                    + " code=" + code + " hasActiveVM="
-                    + NativeApp.hasActiveVM());
+                // v0.13: emulog, not only logcat — the user sends
+                // COPY LOG (emulog), never logcat, so every stage
+                // of the pad path must land there (@@SHELLPAD@@).
+                String line = "@@SHELLPAD@@ first-press " + name
+                    + " code=" + code + " port=" + PORT
+                    + " hasActiveVM=" + NativeApp.hasActiveVM()
+                    + " events=" + inputEvents;
+                Log.i("Tekken5Native", line);
+                try { NativeApp.emulog(line); } catch (Throwable ignored) {}
             }
         } catch (Throwable t) {
             // Never silent again: a failed pad write must leave a
             // trace in the core log / Diagnostics.
             Log.w("Tekken5Native", "pad write failed: " + name
                 + " code=" + code + " down=" + down, t);
+            try {
+                NativeApp.emulog("@@SHELLPAD@@ write-failed " + name
+                    + " code=" + code + " down=" + down + " err=" + t);
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -121,6 +131,10 @@ public final class CorePadInput implements TouchControlsView.Listener {
             } catch (Throwable t) {
                 Log.w("Tekken5Native", "pad axis write failed: code="
                     + AXIS_CODES[i] + " value=" + next[i], t);
+                try {
+                    NativeApp.emulog("@@SHELLPAD@@ axis-write-failed code="
+                        + AXIS_CODES[i] + " value=" + next[i] + " err=" + t);
+                } catch (Throwable ignored) {}
             }
         }
     }

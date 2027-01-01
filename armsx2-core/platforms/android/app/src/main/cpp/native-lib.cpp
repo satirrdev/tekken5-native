@@ -427,6 +427,19 @@ Java_kr_co_iefriends_pcsx2_NativeApp_emulog(JNIEnv *env, jclass, jstring p_msg) 
         Console.WriteLnFmt("{}", msg);
 }
 
+// Tekken 5 Native shell mode (v0.13): set from ShellMode.applyIntent.
+// While on, AndroidWriteStagedGameIni strips Pad sections and
+// InputProfileName from the per-game INI before every load.
+static std::atomic<bool> s_shell_mode{false};
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_setShellMode(JNIEnv*, jclass, jboolean p_shell) {
+    s_shell_mode.store(p_shell == JNI_TRUE, std::memory_order_release);
+    Console.WriteLnFmt("@@SHELLPAD@@ native shell-mode={}",
+        p_shell == JNI_TRUE ? "true" : "false");
+}
+
 extern "C"
 JNIEXPORT jboolean JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_isEmulogOpen(JNIEnv *, jclass) {
@@ -2324,7 +2337,8 @@ static void LogAndroidGSSettings(const char* reason)
         "@@ANDROID_GS_SETTINGS@@ reason={} renderer={} ir={:.2f} "
         "mipmap={} blend={} filter={} preloading={} tv={} shade={} "
         "sb={}/{}/{}/{} userhacks={} af={} tri={} hpo={} atfl={} "
-        "limit24={} texrt={} native_scaling={} bilinear={}",
+        "limit24={} texrt={} native_scaling={} bilinear={} "
+        "align_sprite={} gamefixes={} lsfg={} lsfg_rate={} lsfg_mult={}",
         reason,
         static_cast<int>(EmuConfig.GS.Renderer),
         EmuConfig.GS.UpscaleMultiplier,
@@ -2346,7 +2360,12 @@ static void LogAndroidGSSettings(const char* reason)
         static_cast<int>(EmuConfig.GS.UserHacks_Limit24BitDepth),
         static_cast<int>(EmuConfig.GS.UserHacks_TextureInsideRt),
         static_cast<int>(EmuConfig.GS.UserHacks_NativeScaling),
-        static_cast<int>(EmuConfig.GS.UserHacks_BilinearHack));
+        static_cast<int>(EmuConfig.GS.UserHacks_BilinearHack),
+        +EmuConfig.GS.UserHacks_AlignSpriteX,
+        +EmuConfig.EnableGameFixes,
+        +EmuConfig.GS.LsfgEnabled,
+        EmuConfig.GS.LsfgTargetRate,
+        EmuConfig.GS.LsfgMultiplier);
 }
 
 // Runs `mutate` (the caller's EmuConfig.GS edit) and the resulting GS-thread reconfigure together
@@ -6399,6 +6418,15 @@ static constexpr const char* OWNED_GAME_INI_SECTIONS[] = {
     // RetroAchievements' on/off is a per-game setting too (Settings.achievementsEnabled). Only
     // that key is ever written here: the account lives in the base layer and in secrets.ini.
     "Achievements",
+    // Tekken 5 Native shell (v0.13): pad sections are shell-owned.
+    // A stale per-game [Pad1] Type=None (or multitap flags, or
+    // Pad2..8 types) in the GAME layer outranked the shell's BASE
+    // DualShock2 force and killed the touch overlay. Clearing
+    // them on every per-game rewrite means the file can never
+    // re-arm them; applyTo never emits Pad keys, so nothing
+    // legitimate is lost.
+    "Pad", "Pad1", "Pad2", "Pad3", "Pad4",
+    "Pad5", "Pad6", "Pad7", "Pad8",
 };
 
 // Open [path] for a per-game write: load what's there (so foreign keys survive), then blank the
@@ -6485,27 +6513,75 @@ static bool CommitGameIniExport(INISettingsInterface& ini, const GameIniClaims& 
 // staged this game's settings at launch, now is the first moment the file can be named, so write
 // it before the read: that is what lets a per-game choice outrank the database from the first
 // boot, instead of only once the player has saved something in-game.
+// Tekken 5 Native shell (v0.13): strip everything pad-shaped out of a
+// per-game INI before the core loads it. The GAME layer sits above the
+// BASE layer the shell forces Pad1=DualShock2 into, and an
+// EmuCore/InputProfileName in it loads an INPUT layer (also above
+// BASE) whose [Pad1] can say Type=None. Either one silently killed
+// the touch overlay while it lit up normally. Logs what was there.
+static void ShellStripPadFromGameIni(INISettingsInterface& ini, const std::string& path) {
+    // Read the "was" values from the file itself: the export open
+    // above has already cleared the owned Pad sections in memory.
+    std::string pad1_type, profile;
+    bool multitap1 = false, multitap2 = false;
+    INISettingsInterface on_disk(path);
+    if (on_disk.Load()) {
+        on_disk.GetStringValue("Pad1", "Type", &pad1_type);
+        on_disk.GetStringValue("EmuCore", "InputProfileName", &profile);
+        multitap1 = on_disk.GetBoolValue("Pad", "MultitapPort1", false);
+        multitap2 = on_disk.GetBoolValue("Pad", "MultitapPort2", false);
+    }
+    ini.ClearSection("Pad");
+    for (int slot = 1; slot <= 8; slot++)
+        ini.ClearSection(fmt::format("Pad{}", slot).c_str());
+    ini.DeleteValue("EmuCore", "InputProfileName");
+    Console.WriteLnFmt(
+        "@@SHELLPAD@@ strip-game-ini path={} was Pad1/Type='{}' "
+        "InputProfileName='{}' multitap={}/{} -> stripped",
+        path, pad1_type, profile, multitap1, multitap2);
+}
+
 static void AndroidWriteStagedGameIni(const std::string& serial, const std::string& path) {
     std::optional<StagedGameIni> staged;
     {
         std::lock_guard lock(s_staged_game_ini_mutex);
-        if (!s_staged_game_ini)
-            return;
-        // Used once. Whatever writes the file after this (an in-game save, a reset) knows better,
-        // and a launch-time copy replayed over it on a later reload would undo it.
-        staged = std::move(s_staged_game_ini);
-        s_staged_game_ini.reset();
+        if (s_staged_game_ini) {
+            // Used once. Whatever writes the file after this (an in-game save, a reset) knows
+            // better, and a launch-time copy replayed over it on a later reload would undo it.
+            staged = std::move(s_staged_game_ini);
+            s_staged_game_ini.reset();
+        }
     }
-    if (serial.empty() || !StringUtil::compareNoCase(staged->serial, serial)) {
-        Console.WriteLnFmt("@@ANDROID_GAMEINI@@ staged settings for {} unused, booting '{}'", staged->serial, serial);
+    const bool shell = s_shell_mode.load(std::memory_order_acquire);
+    if (!staged && !shell)
         return;
+    if (staged && (serial.empty() || !StringUtil::compareNoCase(staged->serial, serial))) {
+        Console.WriteLnFmt("@@ANDROID_GAMEINI@@ staged settings for {} unused, booting '{}'", staged->serial, serial);
+        staged.reset();
+        if (!shell)
+            return;
     }
 
+    // Shell mode strips even when nothing was staged (empty per-game
+    // overrides, serial mismatch): the stale INI on disk is exactly
+    // the thing that must not load. OpenGameIniForExport already
+    // clears the owned sections (Pad/Pad1..8 included since v0.13);
+    // ShellStripPadFromGameIni also drops InputProfileName, which
+    // lives in [EmuCore] among keys the staged entries may rewrite.
     std::unique_ptr<INISettingsInterface> ini = OpenGameIniForExport(path);
     if (!ini) return;
-    for (const auto& [section, key, value] : staged->entries)
-        ini->SetStringValue(section.c_str(), key.c_str(), value.c_str());
-    CommitGameIniExport(*ini, staged->claims, "boot");
+    if (staged) {
+        for (const auto& [section, key, value] : staged->entries)
+            ini->SetStringValue(section.c_str(), key.c_str(), value.c_str());
+    }
+    if (shell)
+        ShellStripPadFromGameIni(*ini, path);
+    CommitGameIniExport(*ini, staged ? staged->claims : GameIniClaims{}, "boot");
+    if (shell) {
+        Console.WriteLnFmt(
+            "@@SHELLPAD@@ game-ini-ready serial='{}' staged={} shell-strip=done",
+            serial, staged.has_value());
+    }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

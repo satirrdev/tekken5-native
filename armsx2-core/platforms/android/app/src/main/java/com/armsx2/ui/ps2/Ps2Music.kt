@@ -57,6 +57,7 @@ object Ps2Music {
     /** Plays [theme], fading over from whatever plays now; nothing changes if it already plays. */
     @Synchronized
     fun play(theme: Theme) {
+        if (com.armsx2.shell.ShellMode.active) { wanted = null; silence(); return }
         wanted = theme
         val bios = biosFile ?: return
         if (!enabled.value) { silence(); return }

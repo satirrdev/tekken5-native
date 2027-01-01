@@ -482,6 +482,16 @@ object TouchControls {
         outputs.set("shell-touch", 0, code, down, range)
     }
 
+    /**
+     * Tekken 5 Native shell (v0.13): force-re-emit every held
+     * output. Presses made before the VM was valid are dropped
+     * natively and de-duped here, so without this a button held
+     * through boot would never reach the game.
+     */
+    fun shellReassertHeld() {
+        outputs.reassertHeld()
+    }
+
     fun resetPadOutputs() {
         macroRunnables.values.forEach { macroHandler.removeCallbacks(it) }
         macroRunnables.clear()

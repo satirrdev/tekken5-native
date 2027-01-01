@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.12 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.13 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -49,8 +49,8 @@ import com.armsx2.R;
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
-        REQ_STARTUP_VIDEO = 47;
-    static final String VERSION = "0.12";
+        REQ_LSFG_DLL = 48;
+    static final String VERSION = "0.13";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -75,7 +75,6 @@ public class MainActivity extends Activity {
     FrameLayout layoutEditor; // fullscreen button-layout editor (v0.12)
     TextView diagnosticsView;
     String pendingLogText; // captured at SAVE LOG tap, written in onActivityResult
-    File pendingIso, pendingBios; // prepared at Play, used after the startup video
     final Handler ui = new Handler(Looper.getMainLooper());
 
     File gameDir() { File f = new File(getFilesDir(), "game"); f.mkdirs(); return f; }
@@ -493,7 +492,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 File bios = prepareCoreBios();
-                ui.post(() -> maybeShowStartupVideo(iso, bios));
+                ui.post(() -> launchCore(iso, bios));
             } catch (Exception e) {
                 ui.post(() -> alert("Could not prepare the BIOS",
                     String.valueOf(e.getMessage())));
@@ -553,24 +552,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Startup video (v0.10): when enabled (default), play
-     * assets/startup.mp4 fullscreen after Play and before the core
-     * starts; finishing/skipping goes straight into the game, Back
-     * aborts Play. Serial on purpose — the core only starts after
-     * the video activity returns, so boot cannot race the video.
-     */
-    void maybeShowStartupVideo(File iso, File bios) {
-        if (!prefs.getBoolean("startup_video", true)) {
-            launchCore(iso, bios);
-            return;
-        }
-        pendingIso = iso;
-        pendingBios = bios;
-        Intent i = new Intent(this, StartupVideoActivity.class);
-        startActivityForResult(i, REQ_STARTUP_VIDEO);
-    }
-
     /** Effective Settings snapshot text (Diagnostics session record). */
     String settingsSnapshot() {
         return "Renderer " + PerfStats.rendererLabel(prefs.getString("renderer", "Vulkan"))
@@ -581,8 +562,16 @@ public class MainActivity extends Activity {
             + " \u00B7 Button layout "
             + (prefs.getString(ControlLayout.PREF_KEY, "").isEmpty()
                 ? "default" : "custom")
+            + " \u00B7 Target FPS "
+            + PerfStats.targetFpsLabel(prefs.getString("target_fps", "Off"))
+            + (PerfStats.targetFpsFrameGen(prefs.getString("target_fps", "Off"))
+                ? " (LSFG x2, Vulkan, Lossless.dll "
+                    + (lsfgDllFile().isFile() ? "imported" : "NOT imported")
+                    + ")" : "")
             + " \u00B7 Frame skipping "
             + PerfStats.frameSkipLabel(prefs.getString("frame_skip", "1"))
+            + (PerfStats.targetFpsValue(prefs.getString("target_fps", "Off")) != 0
+                ? " (effective Off: explicit Target FPS overrides it)" : "")
             + " \u00B7 Aspect ratio "
             + PerfStats.aspectRatioLabel(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH))
             + " \u00B7 Fast boot " + (prefs.getBoolean("fast_boot", true) ? "on" : "off")
@@ -622,8 +611,20 @@ public class MainActivity extends Activity {
         i.putExtra(ShellContract.EXTRA_EE_CYCLE_RATE, coreEeCycleRateValue());
         i.putExtra(ShellContract.EXTRA_FPS_COUNTER, prefs.getBoolean("fps_counter", true));
         i.putExtra(ShellContract.EXTRA_MUTED, prefs.getBoolean("mute", false));
+        // v0.13: an explicit Target FPS forces effective frame
+        // skipping Off (stated in Settings + snapshot above).
         i.putExtra(ShellContract.EXTRA_FRAME_SKIP,
-            PerfStats.frameSkipValue(prefs.getString("frame_skip", "1")));
+            PerfStats.effectiveFrameSkip(
+                prefs.getString("target_fps", "Off"),
+                prefs.getString("frame_skip", "1")));
+        i.putExtra(ShellContract.EXTRA_TARGET_FPS,
+            PerfStats.targetFpsValue(prefs.getString("target_fps", "Off")));
+        i.putExtra(ShellContract.EXTRA_LSFG_DLL_PATH,
+            lsfgDllFile().isFile() ? lsfgDllFile().getAbsolutePath() : "");
+        // v0.13 preload: the core boots behind the startup video
+        // overlay in its own activity; no serial video activity.
+        i.putExtra(ShellContract.EXTRA_STARTUP_VIDEO,
+            prefs.getBoolean("startup_video", true));
         i.putExtra(ShellContract.EXTRA_ASPECT_RATIO,
             PerfStats.aspectRatioCode(prefs.getString("aspect_ratio", PerfStats.ASPECT_STRETCH)));
         // v0.12: resolution preset surface cap + editable button
@@ -668,6 +669,75 @@ public class MainActivity extends Activity {
             case Armsx2Core.EE_CYCLE_75: return -1;
             default: return 0;
         }
+    }
+
+    // ---------- Lossless.dll for LSFG frame generation (v0.13) ----------
+    /** Imported Lossless.dll in app storage (same folder the core
+     *  frontend uses). The core reads LSFG shaders out of the
+     *  user's own file at runtime; no DLL ships in the APK. */
+    File lsfgDllFile() {
+        File dir = new File(getFilesDir(), "lsfg");
+        dir.mkdirs();
+        return new File(dir, "Lossless.dll");
+    }
+    String lsfgDllStatus() {
+        File f = lsfgDllFile();
+        return f.isFile() && f.length() > 0
+            ? "Lossless.dll imported (" + human(f.length()) + ")"
+            : "Lossless.dll not imported";
+    }
+    void pickLsfgDll() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_LSFG_DLL);
+    }
+    void importLsfgDll(Uri uri) {
+        new Thread(() -> {
+            File tmp = new File(lsfgDllFile().getParentFile(), "Lossless.dll.part");
+            try {
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new BufferedOutputStream(
+                         new FileOutputStream(tmp))) {
+                    if (in == null)
+                        throw new IOException("Could not open the selected file");
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                // Basic honesty check only (MZ/PE header): the core
+                // validates that real LSFG shaders are inside and
+                // says so on its LSFG OSD line if they are not.
+                byte[] head = new byte[2];
+                try (InputStream in = new FileInputStream(tmp)) {
+                    if (in.read(head) != 2 || head[0] != 'M' || head[1] != 'Z')
+                        throw new IOException("That file is not a Windows DLL "
+                            + "(no MZ header). Pick Lossless.dll from your own "
+                            + "Lossless Scaling installation.");
+                }
+                File dest = lsfgDllFile();
+                if (dest.exists()) dest.delete();
+                if (!tmp.renameTo(dest))
+                    throw new IOException("Could not store Lossless.dll");
+                ui.post(() -> {
+                    showSettings();
+                    alert("Lossless.dll imported",
+                        "Stored in app storage (" + human(dest.length())
+                        + "). Target FPS 90/120 will use it for LSFG frame "
+                        + "generation on the next Play. It still needs a "
+                        + "supported GPU (Adreno 7xx or newer, Adreno 6xx on "
+                        + "Turnip, or Mali on malisx2 - stock Mali drivers "
+                        + "are not supported) and a panel that can show "
+                        + "90/120 Hz; a 60 Hz panel cannot display them. "
+                        + "If it cannot run, the game shows why on the "
+                        + "LSFG line of the FPS counter.");
+                });
+            } catch (Exception e) {
+                tmp.delete();
+                ui.post(() -> alert("Lossless.dll import failed",
+                    String.valueOf(e.getMessage())));
+            }
+        }).start();
     }
 
     // ---------- Import ISO / BIOS (SAF, no verification) ----------
@@ -772,18 +842,6 @@ public class MainActivity extends Activity {
             refreshStatus();
             return;
         }
-        if (req == REQ_STARTUP_VIDEO) {
-            File iso = pendingIso, bios = pendingBios;
-            pendingIso = null; pendingBios = null;
-            // RESULT_OK: video finished/skipped/failed -> into the
-            // game. RESULT_CANCELED: Back during the video -> stay
-            // on the launcher.
-            if (res == RESULT_OK && iso != null && bios != null)
-                launchCore(iso, bios);
-            else
-                refreshStatus();
-            return;
-        }
         if (req == REQ_LOG) {
             // SAVE LOG: cancelling the document picker is a silent no-op.
             if (res == RESULT_OK && data != null && data.getData() != null)
@@ -795,6 +853,7 @@ public class MainActivity extends Activity {
         Uri uri = data.getData();
         if (req == REQ_ISO) importIso(uri);
         else if (req == REQ_BIOS) importBios(uri);
+        else if (req == REQ_LSFG_DLL) importLsfgDll(uri);
         else if (req == REQ_BG) importArtwork(uri, true);
         else if (req == REQ_LOGO) importArtwork(uri, false);
     }
@@ -1078,6 +1137,49 @@ public class MainActivity extends Activity {
         gfx.addView(resNote);
         spinnerRow(gfx, "Frame skipping", "frame_skip",
             new String[]{"Off", "1", "2", "3", "4", "5"}, "1");
+        spinnerRow(gfx, "Target FPS", "target_fps",
+            PerfStats.TARGET_FPS_OPTIONS, PerfStats.TARGET_FPS_OFF);
+        TextView targetNote = tv("Target FPS Off (default) changes "
+            + "nothing. 30/45 cap the presented frame rate (the game "
+            + "itself keeps running at Normal Speed 105%). 60 (Native) "
+            + "removes the cap. 90/120 are Experimental Frame "
+            + "Generation (LSFG x2 on Vulkan): they interpolate extra "
+            + "frames and need your own Lossless.dll imported below, "
+            + "a supported GPU (Adreno 7xx or newer, Adreno 6xx on "
+            + "Turnip, or Mali on malisx2 - stock Mali is NOT "
+            + "supported), and a 90/120 Hz panel; on a 60 Hz panel "
+            + "they cannot be displayed and will not help. Choosing "
+            + "any explicit Target FPS forces effective Frame "
+            + "skipping to Off, whatever Frame skipping above says. "
+            + "The FPS counter shows the presented rate (the LSFG "
+            + "line for 90/120).",
+            13, 0xFFBBBBBB, false);
+        targetNote.setPadding(0, dp(4), 0, dp(6));
+        gfx.addView(targetNote);
+        gfx.addView(tv(lsfgDllStatus()
+            + " - required only for Target FPS 90/120. The file is "
+            + "copied into app storage; no DLL is bundled.",
+            13, lsfgDllFile().isFile() ? 0xFF7DFF8A : 0xFFCCCCCC, false));
+        Button pickDllBtn = btn(lsfgDllFile().isFile()
+            ? "Replace Lossless.dll" : "Import Lossless.dll",
+            0xFF1C1C20, Color.WHITE);
+        pickDllBtn.setOnClickListener(v -> pickLsfgDll());
+        LinearLayout.LayoutParams dllLp =
+            new LinearLayout.LayoutParams(-1, dp(50));
+        dllLp.setMargins(0, dp(8), 0, dp(6));
+        gfx.addView(pickDllBtn, dllLp);
+        if (lsfgDllFile().isFile()) {
+            Button delDllBtn = btn("Delete Lossless.dll",
+                Color.TRANSPARENT, 0xFFFF6B6B);
+            delDllBtn.setOnClickListener(v -> {
+                lsfgDllFile().delete();
+                showSettings();
+            });
+            LinearLayout.LayoutParams ddLp =
+                new LinearLayout.LayoutParams(-1, dp(50));
+            ddLp.setMargins(0, 0, 0, dp(6));
+            gfx.addView(delDllBtn, ddLp);
+        }
         spinnerRow(gfx, "Aspect ratio", "aspect_ratio",
             new String[]{PerfStats.ASPECT_STRETCH, PerfStats.ASPECT_16_9,
                 PerfStats.ASPECT_4_3, PerfStats.ASPECT_AUTO},
@@ -1364,13 +1466,19 @@ public class MainActivity extends Activity {
         s.append("Overlay: DualShock 2 touch layout (")
          .append(prefs.getString(ControlLayout.PREF_KEY, "").isEmpty()
              ? "default positions" : "custom positions")
-         .append("), port 1 forced to DualShock2, multitap off. ")
+         .append("), port 1 forced to DualShock2, multitap off, "
+             + "per-game Pad sections and InputProfileName stripped "
+             + "every Play. ")
          .append("If buttons light up red but the game does not "
-             + "react, check the core log below for 'pad input' / "
-             + "'pad write failed' lines.\n");
+             + "react, check the @@SHELLPAD@@ lines below (extracted "
+             + "from the whole emulog, not just its tail).\n");
         s.append("\nSETTINGS FORWARDED TO THE CORE AT PLAY\n");
         s.append(settingsSnapshot()).append('\n');
         appendSessionSection(s);
+        s.append("\nPAD / INI / PREF LINES (whole emulog, extracted)\n");
+        s.append(coreLogExtract());
+        s.append("\nINI FILES ON DISK (Pad sections)\n");
+        s.append(iniPadSections());
         s.append("\nCORE LOG (logs/emulog.txt, tail, verbatim)\n");
         s.append(coreLogTail());
         return s.toString();
@@ -1471,6 +1579,110 @@ public class MainActivity extends Activity {
             return text.endsWith("\n") ? text : text + "\n";
         } catch (Exception e) {
             return "Could not read the core log: " + e.getMessage() + "\n";
+        }
+    }
+
+    /**
+     * v0.13: pad/INI/pref evidence extracted from the WHOLE
+     * emulog, not only its 24 KB tail - the boot-stage
+     * @@SHELLPAD@@ / game-INI lines sit at the top of the log and
+     * were exactly what the tail cut off. Bounded: reads at most
+     * 8 MB, keeps at most 200 matching lines.
+     */
+    String coreLogExtract() {
+        try {
+            File ext = getExternalFilesDir(null);
+            if (ext == null) return "Core data folder unavailable.\n";
+            File log = new File(new File(ext, "logs"), "emulog.txt");
+            if (!log.isFile() || log.length() == 0)
+                return "No core log yet.\n";
+            long len = Math.min(log.length(), 8L * 1024 * 1024);
+            byte[] data = new byte[(int) len];
+            try (RandomAccessFile raf = new RandomAccessFile(log, "r")) {
+                raf.readFully(data);
+            }
+            String[] keys = {"@@SHELLPAD@@", "@@ANDROID_GAMEINI@@",
+                "@@ANDROID_GS_SETTINGS@@", "InputProfileName",
+                "Multitap", "Pad1", "gamesettings", "Loading game settings",
+                "Loading input profile", "LSFG", "Lsfg", "filter=",
+                "textureFiltering", "align", "halfPixel", "UserHacks"};
+            StringBuilder out = new StringBuilder();
+            int kept = 0;
+            for (String line : new String(data, "UTF-8").split("\n")) {
+                boolean hit = false;
+                for (String k : keys)
+                    if (line.contains(k)) { hit = true; break; }
+                if (!hit) continue;
+                if (kept >= 200) {
+                    out.append("[... more matching lines omitted ...]\n");
+                    break;
+                }
+                out.append(line.trim()).append('\n');
+                kept++;
+            }
+            return kept == 0
+                ? "No pad/INI lines in the emulog yet (play once first).\n"
+                : out.toString();
+        } catch (Exception e) {
+            return "Could not extract from the core log: "
+                + e.getMessage() + "\n";
+        }
+    }
+
+    /**
+     * v0.13: the Pad sections actually on disk (base
+     * PCSX2-Android.ini + every gamesettings/*.ini), so a stale
+     * per-game [Pad1] Type=None or InputProfileName is visible in
+     * COPY LOG instead of being guessed at. Read-only, bounded.
+     */
+    String iniPadSections() {
+        StringBuilder out = new StringBuilder();
+        try {
+            java.util.List<File> roots = new java.util.ArrayList<>();
+            File ext = getExternalFilesDir(null);
+            if (ext != null) roots.add(ext);
+            roots.add(getFilesDir());
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (File root : roots) {
+                java.util.List<File> files = new java.util.ArrayList<>();
+                File base = new File(root, "PCSX2-Android.ini");
+                if (base.isFile()) files.add(base);
+                File gs = new File(root, "gamesettings");
+                File[] inis = gs.listFiles();
+                if (inis != null)
+                    for (File f : inis)
+                        if (f.isFile() && f.getName().endsWith(".ini"))
+                            files.add(f);
+                for (File f : files) {
+                    if (!seen.add(f.getAbsolutePath())) continue;
+                    out.append(f.getName()).append(":\n");
+                    String section = "";
+                    int lines = 0;
+                    try (BufferedReader br = new BufferedReader(
+                            new InputStreamReader(
+                                new FileInputStream(f), "UTF-8"))) {
+                        String line;
+                        while ((line = br.readLine()) != null && lines < 80) {
+                            String t = line.trim();
+                            if (t.startsWith("[") && t.endsWith("]"))
+                                section = t;
+                            boolean padSection = section.equals("[Pad]")
+                                || section.matches("\\[Pad[1-8]\\]");
+                            if (padSection || t.startsWith("InputProfileName")) {
+                                out.append("  ").append(t).append('\n');
+                                lines++;
+                            }
+                        }
+                    }
+                    if (lines == 0)
+                        out.append("  (no Pad sections)\n");
+                }
+            }
+            return out.length() == 0
+                ? "No INI files found in the core data folder yet.\n"
+                : out.toString();
+        } catch (Exception e) {
+            return "Could not read INI files: " + e.getMessage() + "\n";
         }
     }
 

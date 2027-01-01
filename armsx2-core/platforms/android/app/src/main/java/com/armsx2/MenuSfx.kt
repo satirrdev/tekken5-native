@@ -88,6 +88,7 @@ object MenuSfx {
     private fun clipFile(context: Context, event: Event): File = File(sfxDir(context), event.fileName)
 
     fun load(context: Context) {
+        if (com.armsx2.shell.ShellMode.active) { enabled.value = false; return }
         enabled.value = MainActivityRuntime.prefs.getBoolean(EnabledKey, true)
         volumePercent.value = MainActivityRuntime.prefs.getInt(VolumeKey, DefaultVolumePercent)
         packName.value = MainActivityRuntime.prefs.getString(PackNameKey, null)
@@ -144,6 +145,7 @@ object MenuSfx {
     /** Fire an event's sound, if enabled. Cheap no-op otherwise — safe to call from any UI
      *  callback. Throttled per event so a fast slider drag ticks rather than buzzes. */
     fun play(event: Event) {
+        if (com.armsx2.shell.ShellMode.active) return
         if (!enabled.value) return
         // PS2 Mode's screens, and the app's own while PS2 Mode is up, sound as the BIOS's menus do.
         if (com.armsx2.ui.ps2.Ps2Mode.active.value) { com.armsx2.ui.ps2.Ps2Sounds.playFor(event); return }

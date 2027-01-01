@@ -135,6 +135,9 @@ object LibraryMusic {
     private var pausedForFocus = false
 
     fun load() {
+        // Tekken 5 Native shell (v0.13): frontend music never loads
+        // or plays behind our launcher; it leaked into the game.
+        if (com.armsx2.shell.ShellMode.active) { enabled.value = false; return }
         enabled.value = MainActivityRuntime.prefs.getBoolean(EnabledKey, true)
         volumePercent.value = MainActivityRuntime.prefs.getInt(VolumeKey, DefaultVolumePercent)
         customName.value = MainActivityRuntime.prefs.getString(CustomNameKey, null)
@@ -231,6 +234,7 @@ object LibraryMusic {
      * — the user can still toggle it on explicitly.
      */
     fun start(context: Context, force: Boolean = false) {
+        if (com.armsx2.shell.ShellMode.active) return
         if (!enabled.value) return
         // PS2 Mode plays the BIOS's own music instead.
         if (ps2Plays()) return
@@ -292,6 +296,7 @@ object LibraryMusic {
      * the library track goes on where it was.
      */
     fun playTheme(context: Context, track: Int) {
+        if (com.armsx2.shell.ShellMode.active) return
         if (theme == track || ps2Plays()) return
         theme = track
         crossTo(context)
@@ -415,6 +420,7 @@ object LibraryMusic {
     }
 
     fun resume() {
+        if (com.armsx2.shell.ShellMode.active) return
         if (!enabled.value || ps2Plays()) return
         if (MainActivityRuntime.eState.value != EmuState.STOPPED) return
         runCatching { player?.takeIf { !it.isPlaying }?.start() }

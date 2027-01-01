@@ -29,7 +29,7 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
   shell tree (landscape menu, DualShock 2 touch overlay, English
   Settings/Diagnostics).
 - `gpl/` — GPL-3.0 license text, attribution, removed-components note.
-- `.github/workflows/build-v10.yml` — GitHub Actions CI that builds
+- `.github/workflows/build-v13.yml` — GitHub Actions CI that builds
   the APK and the GPL corresponding-source package.
 
 ## BIOS and game data
@@ -47,30 +47,42 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.10** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.13** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 10 / versionName 0.10,
+`id.satirr.tekken5native`, versionCode 13 / versionName 0.13,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot
-default on, locked v0.10 defaults / frame skipping / upscale /
-aspect ratio / exit fix present in source), and uploads two
+default on, locked defaults / frame skipping / upscale /
+aspect ratio / exit fix / Target FPS / pad-layer strip /
+frontend-audio gates / vertical-line fixes present in source), and uploads two
 artifacts: the APK and the GPL source package.
 
-## v0.10 defaults
+## Locked defaults (v0.13)
 
 The user's own settings are the defaults, applied on every Play:
 Vulkan renderer, 1x upscale (options 0.25x-8x in Settings), frame
 skipping 1 (Off-5 in Settings), Stretch aspect ratio (16:9 / 4:3 /
 Auto in Settings), EE cycle rate -3 / cycle skip 3, MTVU on, VU1
 instant on, fast CDVD off, frame limiter on at 105%, turbo 2.0,
-slow-motion 1.0, host VSync off, bilinear (forced) texture
-filtering, HW mipmapping on, trilinear/anisotropy off, accurate
+slow-motion 1.0, host VSync off, PS2 texture filtering
+(v0.13; forced bilinear caused vertical lines), HW mipmapping
+on, trilinear/anisotropy off, accurate
 blending Basic, texture preloading Full, display bilinear Smooth,
 widescreen/no-interlacing patches off, FMV aspect off, StretchY
-100. A startup video plays on Play (tap to skip, toggle in
+100. v0.13 also locks the vertical-line fixes (GameDB game fixes
+on, manual user hacks off, Align Sprite on, Half Pixel Offset
+Native, Native Scaling 1, Texture Inside RT 1), strips any
+per-game Pad sections / InputProfileName so port 1 is always
+DualShock2, and silences the core frontend's music/SFX in shell
+mode. Settings gains Target FPS (Off / 30 / 45 / 60 Native /
+90 / 120 Experimental Frame Generation; 90/120 use the core's
+LSFG x2 on Vulkan and need your own imported Lossless.dll, a
+supported GPU - stock Mali drivers are not supported - and a
+90/120 Hz panel). The startup video preloads over the booting
+game (tap to skip, game muted until it ends, toggle in
 Settings), and Exit returns to the launcher. "Affinity Performance
 Cores" has no equivalent key in this core and is not faked.
 

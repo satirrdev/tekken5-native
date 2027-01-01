@@ -208,6 +208,13 @@ public class NativeApp {
 	 *  Save Log export. Used by the Joy-Con input diagnostic; no-ops if the console isn't open. */
 	public static native void emulog(String msg);
 
+	/** Tekken 5 Native shell mode (v0.13): when true, the per-game
+	 *  INI strip (Pad/Pad1..8 sections + InputProfileName) runs
+	 *  before every game-settings load, staged or not, so an
+	 *  inherited GAME/INPUT layer can never outrank the shell's
+	 *  forced DualShock2 port 1. */
+	public static native void setShellMode(boolean shell);
+
 	/** True while the core has logs/emulog.txt open for writing. It opens the file when the app
 	 *  starts and again at the boot of each game after the first, and closes it when a game ends.
 	 *  A caller that wants to move the file must wait until this is false. */

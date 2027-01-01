@@ -23,6 +23,9 @@ package id.satirr.tekken5native;
  *                  (FrameLimitSettings.frameSkip -> NativeApp.setFrameSkip)
  *   aspectRatio    0 Stretch / 1 Auto / 2 4:3 / 3 16:9
  *                  (OutputSettings.aspectRatio)
+ *   targetFps      0/30/45/60/90/120 (see EXTRA_TARGET_FPS)
+ *   lsfgDllPath    imported Lossless.dll path or ""
+ *   startupVideo   preload overlay in the core activity (v0.13)
  *   sessionToken   unique per Play press; lets the core tell a fresh
  *                  Play apart from Android restoring the previous
  *                  session's intent after Exit (v0.10 exit fix).
@@ -69,4 +72,22 @@ public final class ShellContract {
         "id.satirr.tekken5native.CTL_SIZE";
     public static final String EXTRA_CTL_OPACITY =
         "id.satirr.tekken5native.CTL_OPACITY";
+    /** Target FPS (v0.13): 0 Off (default) / 30 / 45 / 60 Native /
+     *  90 / 120 Experimental Frame Generation. 30/45 cap presented
+     *  FPS (FrameLimitSettings.fpsLimit), 60 sets fpsLimit=0,
+     *  90/120 run LSFG (target rate + x2 multiplier, Vulkan).
+     *  Any explicit target forces effective frame skipping Off. */
+    public static final String EXTRA_TARGET_FPS =
+        "id.satirr.tekken5native.TARGET_FPS";
+    /** Absolute path of the user's imported Lossless.dll in app
+     *  storage ("" = none imported). LSFG reads its shaders from
+     *  this file; nothing proprietary ships in the APK. */
+    public static final String EXTRA_LSFG_DLL_PATH =
+        "id.satirr.tekken5native.LSFG_DLL_PATH";
+    /** Startup video preload (v0.13): true = the core activity
+     *  shows assets/startup.mp4 as an overlay while the game
+     *  boots behind it (game muted until the video ends/skips),
+     *  instead of the old serial video activity. */
+    public static final String EXTRA_STARTUP_VIDEO =
+        "id.satirr.tekken5native.STARTUP_VIDEO";
 }
