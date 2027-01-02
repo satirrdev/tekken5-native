@@ -1,4 +1,4 @@
-name: Build Tekken 5 Native v0.21 (our launcher + ARMSX2 core)
+name: Build Tekken 5 Native v0.22 (our launcher + ARMSX2 core)
 
 on:
   push:
@@ -59,7 +59,7 @@ jobs:
           grep -n '"fast_boot", true' \
             armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
 
-      - name: Verify v0.21 defaults, frame skipping, upscale, aspect, startup video, exit fix
+      - name: Verify v0.22 defaults, frame skipping, upscale, aspect, startup video, exit fix
         run: |
           SHELL=armsx2-core/platforms/android/app/src/main/java/com/armsx2/shell/ShellMode.kt
           MAIN=armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/MainActivity.java
@@ -237,7 +237,7 @@ jobs:
               'left_stick_mode_explicit' \
               '"Left pad mode", "left_stick_mode",' \
               'new String[]{"Hybrid", "Analog", "D-Pad", "Face Buttons"}, "Hybrid"' \
-              'static final String VERSION = "0.21"'; do
+              'static final String VERSION = "0.22"'; do
             grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.19 stick default missing: $pat"; exit 1; }
           done
           if grep -qF '"Right stick mode"' "$MAIN"; then
@@ -329,14 +329,16 @@ jobs:
             launcher/tests/TelegramPromptTest.java
           java -cp /tmp/hosttest TelegramPromptTest
 
-          # v0.21: build integrity - official / unofficial fork /
+          # v0.22: build integrity - official / unofficial fork /
           # impersonating (Nice Try + 30 s countdown on Play only).
           for pat in 'showNiceTry' 'completeNiceTry' 'niceTryGatePassed' \
               'BuildIntegrity.requiresCountdown' 'NiceTryView' \
               'BuildIntegrity.unofficialLabel' 'diagnosticsLine' \
               'nice_try_deadline_elapsed' 'nice_try_showing' \
+              'nice_try_simulation' 'simulateAntiPiracy' \
+              'BuildIntegrity.SIMULATE_LABEL' 'RETURN_TO_SETTINGS' \
               'Created by Satirr Dev'; do
-            grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.21 launcher missing: $pat"; exit 1; }
+            grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.22 launcher missing: $pat"; exit 1; }
           done
           # Check is spread over two points, not one fragile spot:
           # launcher open + Play path re-check.
@@ -354,13 +356,14 @@ jobs:
               'Just download it from the official GitHub repository' \
               'https://github.com/satirrdev/tekken5-native' \
               'COUNTDOWN_SECONDS = 30' 'to continue to the game' \
-              'Unofficial build' 'IMPERSONATING' 'UNOFFICIAL' 'OFFICIAL'; do
-            grep -qF "$pat" "$INTEGRITY" || { echo "ERROR: v0.21 BuildIntegrity missing: $pat"; exit 1; }
+              'Unofficial build' 'IMPERSONATING' 'UNOFFICIAL' 'OFFICIAL' \
+              'Simulate Anti Piracy' 'RETURN_TO_SETTINGS' 'BOOT_GAME'; do
+            grep -qF "$pat" "$INTEGRITY" || { echo "ERROR: v0.22 BuildIntegrity missing: $pat"; exit 1; }
           done
           PROBE=armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/IntegrityCheck.java
           for pat in 'GET_SIGNING_CERTIFICATES' 'getApkContentsSigners' \
               'GET_SIGNATURES' 'SHA-256'; do
-            grep -qF "$pat" "$PROBE" || { echo "ERROR: v0.21 IntegrityCheck missing: $pat"; exit 1; }
+            grep -qF "$pat" "$PROBE" || { echo "ERROR: v0.22 IntegrityCheck missing: $pat"; exit 1; }
           done
           # Never triggered by file name / install source / installer.
           if grep -qE 'getInstallerPackageName|getInstallSourceInfo|initiatingPackageName' "$PROBE" "$INTEGRITY"; then
@@ -370,7 +373,7 @@ jobs:
           for pat in 'drawWarningTriangle' 'drawSkyline' \
               'BuildIntegrity.TITLE' 'BuildIntegrity.REPO_URL' \
               'countdownText'; do
-            grep -qF "$pat" "$NICETRY" || { echo "ERROR: v0.21 NiceTryView missing: $pat"; exit 1; }
+            grep -qF "$pat" "$NICETRY" || { echo "ERROR: v0.22 NiceTryView missing: $pat"; exit 1; }
           done
           test -f launcher/app/src/main/java/id/satirr/tekken5native/BuildIntegrity.java
           test -f launcher/app/src/main/java/id/satirr/tekken5native/IntegrityCheck.java
@@ -382,15 +385,16 @@ jobs:
               'OFFICIAL_PACKAGE' 'OFFICIAL_SIGNING_SHA256' \
               'BuildIntegrity.java' 'Created by Satirr Dev' \
               'https://github.com/satirrdev/tekken5-native' \
-              'https://t.me/neweraports' 'GPL-3.0'; do
-            grep -qF "$pat" README.md || { echo "ERROR: v0.21 README missing: $pat"; exit 1; }
+              'https://t.me/neweraports' 'GPL-3.0' \
+              'Simulate Anti Piracy'; do
+            grep -qF "$pat" README.md || { echo "ERROR: v0.22 README missing: $pat"; exit 1; }
           done
           # Host test: three build classes + countdown state machine.
           javac -d /tmp/hosttest \
             launcher/app/src/main/java/id/satirr/tekken5native/BuildIntegrity.java \
             launcher/tests/BuildIntegrityTest.java
           java -cp /tmp/hosttest BuildIntegrityTest
-          echo "v0.21 verification OK"
+          echo "v0.22 verification OK"
 
       - name: Fetch shaderc third-party deps
         working-directory: armsx2-core/platforms/android
@@ -421,8 +425,8 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon :app:assemblePlayRelease \
             -Parmsx2.applicationId=id.satirr.tekken5native \
-            -Parmsx2.versionCode=21 \
-            -Parmsx2.versionName=0.21 \
+            -Parmsx2.versionCode=22 \
+            -Parmsx2.versionName=0.22 \
             "-Parmsx2.appLabel=Tekken 5 Native" \
             -Parmsx2.lto=off \
             -Parmsx2.commit=6812270467 \
@@ -432,41 +436,41 @@ jobs:
         run: |
           APK=$(find armsx2-core/platforms/android/app/build/outputs/apk -name '*.apk' | head -1)
           echo "Built: $APK"
-          cp "$APK" tekken5-native-launcher-v0.21.apk
-          ls -lh tekken5-native-launcher-v0.21.apk
-          sha256sum tekken5-native-launcher-v0.21.apk
-          unzip -l tekken5-native-launcher-v0.21.apk | grep -E '\.so$' | head -20
+          cp "$APK" tekken5-native-launcher-v0.22.apk
+          ls -lh tekken5-native-launcher-v0.22.apk
+          sha256sum tekken5-native-launcher-v0.22.apk
+          unzip -l tekken5-native-launcher-v0.22.apk | grep -E '\.so$' | head -20
           # Core library present, old in-house engine absent.
-          unzip -l tekken5-native-launcher-v0.21.apk | grep -q 'lib/arm64-v8a/libemucore.so' \
+          unzip -l tekken5-native-launcher-v0.22.apk | grep -q 'lib/arm64-v8a/libemucore.so' \
             || { echo "ERROR: libemucore.so missing"; exit 1; }
-          if unzip -l tekken5-native-launcher-v0.21.apk | grep -q libtekken5runtime; then
+          if unzip -l tekken5-native-launcher-v0.22.apk | grep -q libtekken5runtime; then
             echo "ERROR: old engine libtekken5runtime.so present"; exit 1
           fi
           # Built-in OpenPS2BIOS + its license present.
-          unzip -l tekken5-native-launcher-v0.21.apk | grep -q 'assets/bios/OpenPS2BIOS-0.8.bin' \
+          unzip -l tekken5-native-launcher-v0.22.apk | grep -q 'assets/bios/OpenPS2BIOS-0.8.bin' \
             || { echo "ERROR: OpenPS2BIOS missing"; exit 1; }
-          unzip -l tekken5-native-launcher-v0.21.apk | grep -q 'assets/licenses/OpenPS2BIOS-LICENSE.txt' \
+          unzip -l tekken5-native-launcher-v0.22.apk | grep -q 'assets/licenses/OpenPS2BIOS-LICENSE.txt' \
             || { echo "ERROR: OpenPS2BIOS license missing"; exit 1; }
           # Startup video present.
-          unzip -l tekken5-native-launcher-v0.21.apk | grep -q 'assets/startup.mp4' \
+          unzip -l tekken5-native-launcher-v0.22.apk | grep -q 'assets/startup.mp4' \
             || { echo "ERROR: startup.mp4 missing"; exit 1; }
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
-          "$AAPT" dump badging tekken5-native-launcher-v0.21.apk | head -5
+          "$AAPT" dump badging tekken5-native-launcher-v0.22.apk | head -5
           # Entry point must be OUR launcher, not the ARMSX2 frontend.
-          "$AAPT" dump badging tekken5-native-launcher-v0.21.apk \
+          "$AAPT" dump badging tekken5-native-launcher-v0.22.apk \
             | grep -q "launchable-activity: name='id.satirr.tekken5native.MainActivity'" \
             || { echo "ERROR: launchable activity is not our launcher"; exit 1; }
-          "$AAPT" dump badging tekken5-native-launcher-v0.21.apk \
-            | grep -q "versionCode='21'" \
-            || { echo "ERROR: versionCode is not 21"; exit 1; }
-          "$AAPT" dump permissions tekken5-native-launcher-v0.21.apk || true
-          if "$AAPT" dump permissions tekken5-native-launcher-v0.21.apk | grep -q INTERNET; then
+          "$AAPT" dump badging tekken5-native-launcher-v0.22.apk \
+            | grep -q "versionCode='22'" \
+            || { echo "ERROR: versionCode is not 22"; exit 1; }
+          "$AAPT" dump permissions tekken5-native-launcher-v0.22.apk || true
+          if "$AAPT" dump permissions tekken5-native-launcher-v0.22.apk | grep -q INTERNET; then
             echo "ERROR: INTERNET permission present"; exit 1
           fi
 
           # Signing certificate must be the stable project key, never an ephemeral debug key.
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
-          "$APKSIGNER" verify --print-certs tekken5-native-launcher-v0.21.apk | tee /tmp/certs.txt
+          "$APKSIGNER" verify --print-certs tekken5-native-launcher-v0.22.apk | tee /tmp/certs.txt
           grep -qi "e16b76e39c66f18ae82ef85e18ff7767752e651302e032e40205a6176dc3c557" /tmp/certs.txt \
             || { echo "ERROR: signing certificate is not the stable project key"; exit 1; }
           echo "APK verification OK"
@@ -479,13 +483,13 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tekken5-native-launcher-v0.21
-          path: tekken5-native-launcher-v0.21.apk
+          name: tekken5-native-launcher-v0.22
+          path: tekken5-native-launcher-v0.22.apk
           if-no-files-found: error
 
       - name: Upload GPL source artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tekken5-native-v0.21-source
-          path: tekken5-native-v0.21-source.tar.gz
+          name: tekken5-native-v0.22-source
+          path: tekken5-native-v0.22-source.tar.gz
           if-no-files-found: warn

@@ -3,7 +3,7 @@ package id.satirr.tekken5native;
 import java.util.Collection;
 
 /**
- * v0.21: build-integrity classification (anti credit-theft, NOT
+ * v0.21/v0.22: build-integrity classification (anti credit-theft, NOT
  * anti open-source). Pure logic, no Android imports, so every
  * class is host-tested in CI (launcher/tests/BuildIntegrityTest.java);
  * IntegrityCheck reads the real package name and signing
@@ -75,6 +75,31 @@ public final class BuildIntegrity {
         "Just download it from the official GitHub repository";
     /** Countdown length for the impersonating class, seconds. */
     public static final int COUNTDOWN_SECONDS = 30;
+
+    /** Settings button label (v0.22): preview the Nice Try screen
+     *  on any build, including the official one. Simulation only:
+     *  it never changes the build class and never boots the game. */
+    public static final String SIMULATE_LABEL = "Simulate Anti Piracy";
+
+    /** Why the Nice Try screen is showing. */
+    public enum NiceTryMode { PLAY_GATE, SIMULATION }
+
+    /** What happens when the countdown reaches zero. */
+    public enum Completion { BOOT_GAME, RETURN_TO_SETTINGS }
+
+    /**
+     * Completion action per mode: the real Play gate boots the
+     * game once the wait is served; the Settings simulation
+     * returns to Settings/launcher and never boots anything.
+     */
+    public static Completion completionFor(NiceTryMode mode) {
+        return mode == NiceTryMode.SIMULATION
+            ? Completion.RETURN_TO_SETTINGS
+            : Completion.BOOT_GAME;
+    }
+
+    /** Simulation is a preview only; the build class is untouched. */
+    public static boolean simulationChangesBuildClass() { return false; }
 
     public enum Kind { OFFICIAL, UNOFFICIAL, IMPERSONATING }
 

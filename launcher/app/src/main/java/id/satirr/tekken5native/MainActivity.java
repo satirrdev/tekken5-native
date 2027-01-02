@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.21 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.22 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -54,12 +54,16 @@ import com.armsx2.R;
  * (modified/re-signed official APK) sees the "Nice Try" screen with
  * a 30-second countdown on Play. The launcher stays fully usable in
  * every class. Checked when the launcher opens and re-checked on
- * the Play path.
+ * the Play path. v0.22 adds Settings -> "Simulate Anti Piracy":
+ * the same Nice Try screen with the full 30-second countdown as
+ * a preview on any build (official included); when it finishes
+ * it returns to Settings without booting the game and without
+ * changing the build class or locking the next Play.
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
-    static final String VERSION = "0.21";
+    static final String VERSION = "0.22";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -101,6 +105,7 @@ public class MainActivity extends Activity {
     NiceTryView niceTryView;
     BuildIntegrity.Countdown niceTryCountdown;
     boolean niceTryGatePassed; // countdown served for this Play press
+    boolean niceTrySimulation; // v0.22 Settings preview, not a Play gate
     boolean activityResumed;
     final Runnable niceTryTick = new Runnable() {
         @Override public void run() {
@@ -180,6 +185,7 @@ public class MainActivity extends Activity {
         migrateV016StickModes();
         migrateV019StickMode();
         boolean restoreNiceTry = false;
+        boolean restoreNiceTrySimulation = false;
         long restoreNiceTryDeadline = 0;
         if (saved != null) {
             telegramPromptHandled =
@@ -187,13 +193,16 @@ public class MainActivity extends Activity {
             telegramPromptChecked =
                 saved.getBoolean("telegram_prompt_checked", false);
             restoreNiceTry = saved.getBoolean("nice_try_showing", false);
+            restoreNiceTrySimulation =
+                saved.getBoolean("nice_try_simulation", false);
             restoreNiceTryDeadline =
                 saved.getLong("nice_try_deadline_elapsed", 0);
         }
         buildHome();
         // v0.21: a recreate during the Nice Try countdown resumes
         // from the saved deadline (remaining time, never a reset).
-        if (restoreNiceTry) showNiceTry(restoreNiceTryDeadline);
+        if (restoreNiceTry) showNiceTry(restoreNiceTryDeadline,
+                restoreNiceTrySimulation);
         // v0.20: Telegram channel prompt on launcher open. Posted
         // so the home screen is attached first; the dialog is
         // modal, only ever shows here in the launcher (never in
@@ -209,6 +218,7 @@ public class MainActivity extends Activity {
         out.putBoolean("telegram_prompt_handled", telegramPromptHandled);
         out.putBoolean("telegram_prompt_checked", telegramPromptChecked);
         out.putBoolean("nice_try_showing", niceTryView != null);
+        out.putBoolean("nice_try_simulation", niceTrySimulation);
         if (niceTryCountdown != null)
             out.putLong("nice_try_deadline_elapsed",
                 niceTryCountdown.deadlineElapsedMs());
@@ -767,7 +777,27 @@ public class MainActivity extends Activity {
      * externally and the deadline keeps running while away.
      */
     void showNiceTry(long restoreDeadlineElapsedMs) {
+        showNiceTry(restoreDeadlineElapsedMs, false);
+    }
+
+    /**
+     * v0.22 Settings preview ("Simulate Anti Piracy"): shows the
+     * exact Nice Try screen with the full 30-second countdown on
+     * any build, official included, so it can be tested without
+     * re-signing anything. One tap starts it once (the fullscreen
+     * view then covers Settings); taps/Back never skip, the URL
+     * stays tappable, rotate/recreate resumes the deadline. When
+     * the countdown finishes it returns to Settings: no game
+     * boot, no build-class change, next Play unaffected.
+     */
+    void simulateAntiPiracy() {
         if (niceTryView != null) return;
+        showNiceTry(0, true);
+    }
+
+    void showNiceTry(long restoreDeadlineElapsedMs, boolean simulation) {
+        if (niceTryView != null) return;
+        niceTrySimulation = simulation;
         long now = SystemClock.elapsedRealtime();
         niceTryCountdown = new BuildIntegrity.Countdown();
         if (restoreDeadlineElapsedMs > 0)
@@ -784,12 +814,23 @@ public class MainActivity extends Activity {
         ui.post(niceTryTick);
     }
 
-    /** Countdown served: remove the screen and boot through the
-     *  normal Play path (startup video/preload included), once. */
+    /** Countdown served, exactly once (tryFire): the real Play
+     *  gate boots through the normal Play path (startup
+     *  video/preload included); the v0.22 simulation returns to
+     *  Settings instead and never boots or locks anything. */
     void completeNiceTry() {
+        boolean simulation = niceTrySimulation;
         if (niceTryView != null) root.removeView(niceTryView);
         niceTryView = null;
         niceTryCountdown = null;
+        niceTrySimulation = false;
+        if (BuildIntegrity.completionFor(simulation
+                ? BuildIntegrity.NiceTryMode.SIMULATION
+                : BuildIntegrity.NiceTryMode.PLAY_GATE)
+                == BuildIntegrity.Completion.RETURN_TO_SETTINGS) {
+            showSettings();
+            return;
+        }
         niceTryGatePassed = true;
         onPlay();
     }
@@ -2142,6 +2183,21 @@ public class MainActivity extends Activity {
             + "official-identity impersonation. Official "
             + "repository: github.com/satirrdev/tekken5-native.",
             13, 0xFFDDDDDD, false));
+        // v0.22: preview the anti-piracy screen on this build.
+        TextView simNote = tv("Preview the anti-piracy screen exactly "
+            + "as a modified build sees it, full 30-second countdown "
+            + "included. Simulation only: it does not change this "
+            + "build and does not start the game.",
+            13, 0xFFBBBBBB, false);
+        simNote.setPadding(0, dp(16), 0, dp(4));
+        aboutPanel.addView(simNote);
+        Button simulateBtn = btn(BuildIntegrity.SIMULATE_LABEL,
+            ACCENT, Color.WHITE);
+        simulateBtn.setOnClickListener(v -> simulateAntiPiracy());
+        LinearLayout.LayoutParams simLp =
+            new LinearLayout.LayoutParams(-1, dp(50));
+        simLp.setMargins(0, dp(8), 0, 0);
+        aboutPanel.addView(simulateBtn, simLp);
     }
 
     /**

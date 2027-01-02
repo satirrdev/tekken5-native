@@ -3,7 +3,7 @@ import java.util.Arrays;
 import java.util.Collections;
 
 /**
- * Host test: v0.21 build-integrity classes + Nice Try countdown.
+ * Host test: v0.21/v0.22 build-integrity classes + Nice Try countdown.
  * Three classes (user correction 2 Jan 2027): official Satirr Dev
  * build (no screen), honest unofficial source build/fork with its
  * own package name (labelled, never delayed), and the official
@@ -210,6 +210,43 @@ public class BuildIntegrityTest {
         check("next play waits 30 again",
             c5.remainingSeconds(t0 + 40000) == 30
                 && c5.isLocked(t0 + 40000));
+
+        // v0.22 Simulate Anti Piracy: exact label, simulation
+        // returns to Settings (never boots), Play gate boots,
+        // build class untouched, full 30 s still applies.
+        check("simulate label exact",
+            "Simulate Anti Piracy".equals(
+                BuildIntegrity.SIMULATE_LABEL));
+        check("simulation returns to settings",
+            BuildIntegrity.completionFor(
+                BuildIntegrity.NiceTryMode.SIMULATION)
+                == BuildIntegrity.Completion.RETURN_TO_SETTINGS);
+        check("play gate boots game",
+            BuildIntegrity.completionFor(
+                BuildIntegrity.NiceTryMode.PLAY_GATE)
+                == BuildIntegrity.Completion.BOOT_GAME);
+        check("simulation keeps build class",
+            !BuildIntegrity.simulationChangesBuildClass());
+        BuildIntegrity.Countdown sim =
+            new BuildIntegrity.Countdown();
+        sim.start(t0);
+        check("simulation full 30 locked",
+            sim.remainingSeconds(t0) == 30 && sim.isLocked(t0));
+        check("simulation tap/back no skip",
+            !sim.onTap(t0 + 1000) && !sim.onBack(t0 + 1000)
+                && sim.isLocked(t0 + 1000));
+        check("simulation finishes exactly once",
+            !sim.tryFire(t0 + 29999) && sim.tryFire(t0 + 30000)
+                && !sim.tryFire(t0 + 30000));
+        // Recreate during simulation resumes remaining time.
+        BuildIntegrity.Countdown sim2 =
+            new BuildIntegrity.Countdown();
+        sim2.start(t0);
+        BuildIntegrity.Countdown simRestored =
+            new BuildIntegrity.Countdown();
+        simRestored.restore(sim2.deadlineElapsedMs(), t0 + 7000);
+        check("simulation recreate resumes 23",
+            simRestored.remainingSeconds(t0 + 7000) == 23);
 
         System.out.println("BuildIntegrityTest: " + pass
             + " pass, " + fail + " fail");

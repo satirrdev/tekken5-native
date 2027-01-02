@@ -47,11 +47,11 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.21** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.22** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 21 / versionName 0.21,
+`id.satirr.tekken5native`, versionCode 22 / versionName 0.22,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot
@@ -128,6 +128,13 @@ own). It recognises three kinds of build:
   while keeping the official identity. The launcher stays fully
   usable, but every Play press first shows a "Nice Try" screen
   with a 30-second countdown before the game starts.
+
+Want to see the screen without modifying anything? Settings ->
+About -> **Simulate Anti Piracy** shows the exact "Nice Try"
+screen with the full 30-second countdown on any build, official
+included. It is a preview only: when the countdown finishes it
+returns to Settings, it does not start the game, and it does not
+change your build class or delay your next Play.
 
 Honest limit: from inside an APK the app cannot prove whether a
 fork kept its source credits; it only detects the
