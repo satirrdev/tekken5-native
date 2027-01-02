@@ -336,6 +336,7 @@ jobs:
               'BuildIntegrity.unofficialLabel' 'diagnosticsLine' \
               'nice_try_deadline_elapsed' 'nice_try_showing' \
               'nice_try_simulation' 'simulateAntiPiracy' \
+              'glassBg' 'makeGlass' 'glassBackdrop' 'RenderEffect' \
               'BuildIntegrity.SIMULATE_LABEL' 'RETURN_TO_SETTINGS' \
               'Created by Satirr Dev'; do
             grep -qF "$pat" "$MAIN" || { echo "ERROR: v0.22 launcher missing: $pat"; exit 1; }

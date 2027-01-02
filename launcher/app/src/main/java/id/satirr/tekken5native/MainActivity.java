@@ -59,6 +59,15 @@ import com.armsx2.R;
  * a preview on any build (official included); when it finishes
  * it returns to Settings without booting the game and without
  * changing the build class or locking the next Play.
+ *
+ * v0.22 launcher redesign: floating frosted glass. The title/
+ * menu block floats in a translucent glass panel over the
+ * artwork (real backdrop blur of the artwork on Android 12+ via
+ * RenderEffect, translucent gradient + bright edge + soft
+ * shadow everywhere), logo/gear/social credit sit in glass
+ * pills, and Settings panels use the same glass language.
+ * Contrast is kept by a dark tint under white text; every
+ * control, label and touch target from v0.21 is unchanged.
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
@@ -79,7 +88,7 @@ public class MainActivity extends Activity {
      *  so a successful import returns to the home screen (Play next)
      *  instead of Settings. */
     boolean biosImportFromPlay;
-    ImageView coverView, logoImage;
+    ImageView coverView, logoImage, glassBackdrop;
     LinearLayout logoText;
     Button playBtn;
     FrameLayout root;
@@ -169,6 +178,25 @@ public class MainActivity extends Activity {
         b.setBackground(bg(color, 4, color == Color.TRANSPARENT ? 0xFF888888 : 0));
         b.setPadding(dp(18), dp(10), dp(18), dp(10));
         return b;
+    }
+
+    /** v0.22 frosted-glass background: translucent diagonal
+     *  gradient (bright top edge fading to a dark tint that keeps
+     *  white text readable over any artwork), hairline bright
+     *  stroke, large soft corners. */
+    GradientDrawable glassBg(int radiusDp) {
+        GradientDrawable g = new GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            new int[]{0x40FFFFFF, 0x26000000, 0x66000000});
+        g.setCornerRadius(dp(radiusDp));
+        g.setStroke(Math.max(1, dp(1)), 0x80FFFFFF);
+        return g;
+    }
+    /** Float a view as a glass card/pill: glass background +
+     *  soft shadow. Content and touch targets are untouched. */
+    void makeGlass(View v, int radiusDp) {
+        v.setBackground(glassBg(radiusDp));
+        v.setElevation(dp(14));
     }
 
     @Override protected void onCreate(Bundle saved) {
@@ -484,21 +512,55 @@ public class MainActivity extends Activity {
         name.setLetterSpacing(0.18f);
         logoText.addView(name);
         logo.addView(logoText);
+        logo.setPadding(dp(14), dp(10), dp(18), dp(10));
+        makeGlass(logo, 24);
         FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        logoLp.setMargins(dp(28), dp(22), 0, 0);
+        logoLp.setMargins(dp(24), dp(18), 0, 0);
         root.addView(logo, logoLp);
 
         // Top-right gear (Settings; no globe/download: the app is offline)
         LinearLayout topRight = new LinearLayout(this);
         topRight.setOrientation(LinearLayout.HORIZONTAL);
-        Button gear = btn("\u2699", 0xCC111111, Color.WHITE);
+        Button gear = btn("\u2699", Color.TRANSPARENT, Color.WHITE);
+        makeGlass(gear, 24);
         gear.setOnClickListener(v -> showSettings());
         topRight.addView(gear);
         FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         trLp.setMargins(0, dp(18), dp(24), 0);
         root.addView(topRight, trLp);
 
-        // Bottom-left block: title, status, buttons (PES6 pattern)
+        // Bottom-left floating frosted-glass panel: title, status,
+        // buttons (PES6 pattern) in a translucent glass card over
+        // the artwork. Behind the card sits a clipped copy of the
+        // artwork itself, blurred for real on Android 12+
+        // (RenderEffect); older Android keeps the translucent
+        // gradient + dark tint, which still reads as frosted glass
+        // and keeps white text at full contrast.
+        FrameLayout bottomWrap = new FrameLayout(this);
+        FrameLayout backdropClip = new FrameLayout(this);
+        backdropClip.setClipToOutline(true);
+        backdropClip.setOutlineProvider(
+            new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v,
+                        android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(),
+                        v.getHeight(), dp(24));
+                }
+            });
+        glassBackdrop = new ImageView(this);
+        glassBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            glassBackdrop.setRenderEffect(
+                android.graphics.RenderEffect.createBlurEffect(
+                    28f, 28f, android.graphics.Shader.TileMode.CLAMP));
+        }
+        backdropClip.addView(glassBackdrop);
+        View glassTint = new View(this);
+        glassTint.setBackground(glassBg(24));
+        backdropClip.addView(glassTint,
+            new FrameLayout.LayoutParams(-1, -1));
+        bottomWrap.addView(backdropClip,
+            new FrameLayout.LayoutParams(-1, -1));
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.addView(tv("Tekken 5 \u00B7 PlayStation 2 \u00B7 USA (" + IsoDisc.USA_SERIAL + ")",
@@ -534,9 +596,24 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-2, -2);
         rowLp.setMargins(0, dp(14), 0, 0);
         bottom.addView(row, rowLp);
+        bottom.setPadding(dp(24), dp(18), dp(24), dp(20));
+        bottomWrap.addView(bottom);
+        bottomWrap.setElevation(dp(16));
+        // Align the blurred backdrop copy with the full-screen
+        // artwork behind the panel, so the frost matches what is
+        // actually behind the glass.
+        bottomWrap.addOnLayoutChangeListener(
+            (v, l, t, r, b, ol, ot, orr, ob) -> {
+                int[] ps = panelSize();
+                FrameLayout.LayoutParams blp =
+                    new FrameLayout.LayoutParams(ps[0], ps[1],
+                        Gravity.TOP | Gravity.START);
+                blp.setMargins(-l, -t, 0, 0);
+                glassBackdrop.setLayoutParams(blp);
+            });
         FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
-        bLp.setMargins(dp(36), 0, 0, dp(30));
-        root.addView(bottom, bLp);
+        bLp.setMargins(dp(24), 0, 0, dp(22));
+        root.addView(bottomWrap, bLp);
 
         // Credit + social links at the bottom-right corner (like
         // PES6): YouTube, then the v0.20 GitHub and Telegram logo
@@ -545,7 +622,8 @@ public class MainActivity extends Activity {
         LinearLayout credit = new LinearLayout(this);
         credit.setOrientation(LinearLayout.HORIZONTAL);
         credit.setGravity(Gravity.CENTER_VERTICAL);
-        Button yt = btn("\u25B6 YouTube", 0xCC111111, Color.WHITE);
+        Button yt = btn("\u25B6 YouTube", Color.TRANSPARENT, Color.WHITE);
+        yt.setBackground(glassBg(18));
         yt.setContentDescription("YouTube: Satirr Dev (@tirrdev)");
         yt.setOnClickListener(v -> openYouTube());
         credit.addView(yt, new LinearLayout.LayoutParams(-2, dp(48)));
@@ -556,6 +634,8 @@ public class MainActivity extends Activity {
             "Telegram: NewEra Ports channel",
             () -> openExternal(TelegramPrompt.TELEGRAM_URL, "Telegram")));
         credit.addView(tv("  Created by Satirr Dev", 13, 0xFFDDDDDD, true));
+        credit.setPadding(dp(10), dp(8), dp(16), dp(8));
+        makeGlass(credit, 24);
         FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         // v0.20: raised from dp(100) - with two logo buttons the
         // row is wider, and at dp(100) it could reach over a long
@@ -566,9 +646,14 @@ public class MainActivity extends Activity {
 
         overlay = new LinearLayout(this);
         overlay.setOrientation(LinearLayout.VERTICAL);
-        // Fully opaque (was 0xF2 alpha in v0.3: the home logo showed through
-        // behind the Settings/Saves/Cheats header and overlapped its title).
-        overlay.setBackgroundColor(0xFF0A0A0C);
+        // v0.22 frosted glass: near-opaque dark gradient, so the
+        // artwork glows through faintly while Settings text keeps
+        // full contrast (header/title overlap of v0.3 cannot recur
+        // at this opacity; panels below carry their own tint).
+        GradientDrawable overlayBg = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xE6141418, 0xF20A0A0C});
+        overlay.setBackground(overlayBg);
         overlay.setElevation(dp(8));
         overlay.setVisibility(View.GONE);
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -588,7 +673,7 @@ public class MainActivity extends Activity {
         ImageButton b = new ImageButton(this);
         b.setImageDrawable(icon);
         b.setContentDescription(description);
-        b.setBackground(bg(0xCC111111, 8, 0));
+        b.setBackground(glassBg(18));
         b.setPadding(dp(7), dp(7), dp(7), dp(7));
         b.setScaleType(ImageView.ScaleType.FIT_CENTER);
         b.setOnClickListener(v -> action.run());
@@ -600,7 +685,8 @@ public class MainActivity extends Activity {
     }
 
     void addMenuBtn(LinearLayout row, String label, int width, View.OnClickListener l) {
-        Button b = btn(label, 0x66000000, Color.WHITE);
+        Button b = btn(label, Color.TRANSPARENT, Color.WHITE);
+        b.setBackground(glassBg(16));
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, dp(56));
         lp.setMargins(dp(10), 0, 0, 0);
@@ -1620,7 +1706,8 @@ public class MainActivity extends Activity {
     LinearLayout panel(LinearLayout parent, String title) {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setBackground(bg(0xFF141416, 4, 0xFF2A2A2E));
+        p.setBackground(glassBg(20));
+        p.setElevation(dp(8));
         p.setPadding(dp(20), dp(16), dp(20), dp(16));
         TextView t = tv(title, 19, Color.WHITE, true);
         t.setLetterSpacing(0.12f);
@@ -2994,6 +3081,10 @@ public class MainActivity extends Activity {
         Bitmap bgBmp = loadArtwork(true);
         if (bgBmp != null) coverView.setImageBitmap(bgBmp);
         else coverView.setImageResource(R.drawable.tekken5_cover);
+        if (glassBackdrop != null) {
+            if (bgBmp != null) glassBackdrop.setImageBitmap(bgBmp);
+            else glassBackdrop.setImageResource(R.drawable.tekken5_cover);
+        }
         Bitmap logoBmp = loadArtwork(false);
         if (logoBmp != null) {
             logoImage.setImageBitmap(logoBmp);
