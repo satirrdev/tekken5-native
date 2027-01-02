@@ -259,6 +259,7 @@ jobs:
             launcher/app/src/main/java/id/satirr/tekken5native/PadMapping.java \
             launcher/app/src/main/java/id/satirr/tekken5native/ControlLayout.java \
             launcher/app/src/main/java/id/satirr/tekken5native/PerfStats.java \
+            launcher/app/src/main/java/id/satirr/tekken5native/Armsx2Core.java \
             launcher/tests/PadMappingTest.java \
             launcher/tests/ControlLayoutTest.java
           java -cp /tmp/hosttest PadMappingTest
