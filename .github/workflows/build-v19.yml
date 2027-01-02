@@ -255,7 +255,7 @@ jobs:
           grep -qF 'legacyDpad' armsx2-core/platforms/android/app/src/main/java/id/satirr/tekken5native/ControlLayout.java
           # Host tests: Hybrid logic + legacy layout migration.
           mkdir -p /tmp/hosttest
-          javac -d /tmp/hosttest \
+          javac -cp "$ANDROID_HOME/platforms/android-37.0/android.jar" -d /tmp/hosttest \
             launcher/app/src/main/java/id/satirr/tekken5native/PadMapping.java \
             launcher/app/src/main/java/id/satirr/tekken5native/ControlLayout.java \
             launcher/app/src/main/java/id/satirr/tekken5native/PerfStats.java \
