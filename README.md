@@ -29,7 +29,7 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
   shell tree (landscape menu, DualShock 2 touch overlay, English
   Settings/Diagnostics).
 - `gpl/` — GPL-3.0 license text, attribution, removed-components note.
-- `.github/workflows/build-v20.yml` — GitHub Actions CI that builds
+- `.github/workflows/build-v21.yml` — GitHub Actions CI that builds
   the APK and the GPL corresponding-source package.
 
 ## BIOS and game data
@@ -47,11 +47,11 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.20** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.21** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 20 / versionName 0.20,
+`id.satirr.tekken5native`, versionCode 21 / versionName 0.21,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot
@@ -90,6 +90,54 @@ per-game [Cheats] Enable list and applied at boot; bundled core
 patches for the serial are listed after the first Play. No
 cheat codes are bundled. "Affinity Performance
 Cores" has no equivalent key in this core and is not faked.
+
+## Official builds, forks, and the anti-piracy check
+
+This project is free software under the **GPL-3.0** and its source
+is public. Building it yourself, forking it, and redistributing it
+with the credits and license intact is legitimate and welcome —
+nothing in the app limits those rights. The in-app check described
+here is only a deterrent against credit theft (someone modifying
+or re-signing the official APK, removing/replacing the
+**Created by Satirr Dev** credit, and passing it off as their
+own). It recognises three kinds of build:
+
+- **Official build** — package `id.satirr.tekken5native` signed
+  with the official Satirr Dev key, SHA-256 certificate
+  fingerprint
+  `e16b76e39c66f18ae82ef85e18ff7767752e651302e032e40205a6176dc3c557`
+  (verify any APK you download against this fingerprint). No
+  anti-piracy screen, no label; Play starts directly.
+- **Unofficial build (source build / fork)** — any build using
+  its own package name, whatever key signed it. It is labelled
+  "Unofficial build" in About/Diagnostics and Play starts
+  directly, with **no countdown**. To fork the right way: change
+  the package name so your build does not impersonate the
+  official one, keep the **Created by Satirr Dev** credit and
+  the GPL-3.0 license/attribution intact, and, if you want your
+  build recognised as yours, replace the `OFFICIAL_PACKAGE` and
+  `OFFICIAL_SIGNING_SHA256` constants in
+  `launcher/app/src/main/java/id/satirr/tekken5native/BuildIntegrity.java`
+  (same file in the app module under `armsx2-core/`) with your
+  own package name and signing-certificate fingerprint. It will
+  still be labelled "Unofficial build" — that label is honest,
+  not an accusation.
+- **Impersonating build** — the official package name
+  `id.satirr.tekken5native` signed by a key that is **not** the
+  official Satirr Dev key: the official APK modified/re-signed
+  while keeping the official identity. The launcher stays fully
+  usable, but every Play press first shows a "Nice Try" screen
+  with a 30-second countdown before the game starts.
+
+Honest limit: from inside an APK the app cannot prove whether a
+fork kept its source credits; it only detects the
+official-identity impersonation above, and a determined patcher
+can remove any in-app check. Honest redistribution under the
+GPL-3.0, with attribution and source, remains fully legitimate.
+
+Official links: GitHub
+https://github.com/satirrdev/tekken5-native · Telegram
+https://t.me/neweraports
 
 ## Attribution and license
 

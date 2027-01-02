@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.20 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.21 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -46,11 +46,20 @@ import com.armsx2.R;
  * is seeded into the core BIOS folder. Fast boot (skip BIOS startup
  * animation) is on by default. All user-visible text is in English;
  * the app is fully offline.
+ *
+ * v0.21 build integrity (BuildIntegrity/IntegrityCheck): official
+ * Satirr Dev builds and honest unofficial source builds/forks (own
+ * package name, credits/license intact) play directly; only a build
+ * keeping the official package name while signed by another key
+ * (modified/re-signed official APK) sees the "Nice Try" screen with
+ * a 30-second countdown on Play. The launcher stays fully usable in
+ * every class. Checked when the launcher opens and re-checked on
+ * the Play path.
  */
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
-    static final String VERSION = "0.20";
+    static final String VERSION = "0.21";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -83,6 +92,30 @@ public class MainActivity extends Activity {
     boolean telegramPromptChecked;
     AlertDialog telegramDialog;
     CheckBox telegramCheckBox;
+    // v0.21 build integrity: result of the check when the launcher
+    // opened (kept for the unofficial-build label + Diagnostics);
+    // Play re-checks before booting. Nice Try state: view +
+    // deadline-based countdown (elapsedRealtime, restored across
+    // recreate via saved state; taps/Back never skip).
+    IntegrityCheck.Result integrityAtLaunch;
+    NiceTryView niceTryView;
+    BuildIntegrity.Countdown niceTryCountdown;
+    boolean niceTryGatePassed; // countdown served for this Play press
+    boolean activityResumed;
+    final Runnable niceTryTick = new Runnable() {
+        @Override public void run() {
+            if (niceTryView == null || niceTryCountdown == null) return;
+            long now = SystemClock.elapsedRealtime();
+            niceTryView.setSecondsLeft(
+                niceTryCountdown.remainingSeconds(now));
+            niceTryView.invalidate(); // typewriter/cursor/glitch
+            if (activityResumed && niceTryCountdown.tryFire(now)) {
+                completeNiceTry();
+                return;
+            }
+            ui.postDelayed(this, 50);
+        }
+    };
     final Handler ui = new Handler(Looper.getMainLooper());
 
     File gameDir() { File f = new File(getFilesDir(), "game"); f.mkdirs(); return f; }
@@ -137,18 +170,30 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        // v0.21 integrity check #1: when the launcher opens. The
+        // result drives the unofficial-build label and is kept for
+        // Diagnostics; Play re-checks (check #2) before booting.
+        integrityAtLaunch = IntegrityCheck.check(this);
         migrateV010Defaults();
         migrateV012Defaults();
         migrateV014Renderer();
         migrateV016StickModes();
         migrateV019StickMode();
+        boolean restoreNiceTry = false;
+        long restoreNiceTryDeadline = 0;
         if (saved != null) {
             telegramPromptHandled =
                 saved.getBoolean("telegram_prompt_handled", false);
             telegramPromptChecked =
                 saved.getBoolean("telegram_prompt_checked", false);
+            restoreNiceTry = saved.getBoolean("nice_try_showing", false);
+            restoreNiceTryDeadline =
+                saved.getLong("nice_try_deadline_elapsed", 0);
         }
         buildHome();
+        // v0.21: a recreate during the Nice Try countdown resumes
+        // from the saved deadline (remaining time, never a reset).
+        if (restoreNiceTry) showNiceTry(restoreNiceTryDeadline);
         // v0.20: Telegram channel prompt on launcher open. Posted
         // so the home screen is attached first; the dialog is
         // modal, only ever shows here in the launcher (never in
@@ -163,12 +208,41 @@ public class MainActivity extends Activity {
             telegramPromptChecked = telegramCheckBox.isChecked();
         out.putBoolean("telegram_prompt_handled", telegramPromptHandled);
         out.putBoolean("telegram_prompt_checked", telegramPromptChecked);
+        out.putBoolean("nice_try_showing", niceTryView != null);
+        if (niceTryCountdown != null)
+            out.putLong("nice_try_deadline_elapsed",
+                niceTryCountdown.deadlineElapsedMs());
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        activityResumed = true;
+        // Returning from Home/browser: the countdown kept running
+        // by deadline; if it finished while away, boot now.
+        if (niceTryView != null) {
+            ui.removeCallbacks(niceTryTick);
+            ui.post(niceTryTick);
+        }
+    }
+
+    @Override protected void onPause() {
+        activityResumed = false;
+        super.onPause();
     }
 
     @Override protected void onDestroy() {
+        ui.removeCallbacks(niceTryTick);
         if (telegramDialog != null && telegramDialog.isShowing())
             telegramDialog.dismiss();
         super.onDestroy();
+    }
+
+    /** Build class from the launcher-open check (checked lazily
+     *  if somehow not run yet). */
+    BuildIntegrity.Kind integrityKind() {
+        if (integrityAtLaunch == null)
+            integrityAtLaunch = IntegrityCheck.check(this);
+        return integrityAtLaunch.kind;
     }
 
     /**
@@ -186,6 +260,9 @@ public class MainActivity extends Activity {
      */
     void maybeShowTelegramPrompt() {
         if (isFinishing() || isDestroyed()) return;
+        // Never over the Nice Try countdown screen; the prompt
+        // simply waits for a later launcher open.
+        if (niceTryView != null) return;
         if (telegramDialog != null && telegramDialog.isShowing()) return;
         boolean dontShow = prefs.getBoolean(
             TelegramPrompt.PREF_DONT_SHOW, false);
@@ -426,6 +503,15 @@ public class MainActivity extends Activity {
         biosStatusView.setPadding(0, dp(4), 0, 0);
         biosStatusView.setOnClickListener(v -> showBiosGuide());
         bottom.addView(biosStatusView);
+        // v0.21: honest "Unofficial build" label for source
+        // builds/forks (and impersonating builds); the official
+        // Satirr Dev build shows nothing here.
+        String unofficial = BuildIntegrity.unofficialLabel(integrityKind());
+        if (!unofficial.isEmpty()) {
+            TextView unofficialView = tv(unofficial, 12, 0xFFFFB3B3, true);
+            unofficialView.setPadding(0, dp(2), 0, 0);
+            bottom.addView(unofficialView);
+        }
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         playBtn = btn("\u25B6  Play", ACCENT, Color.WHITE);
@@ -672,7 +758,61 @@ public class MainActivity extends Activity {
      * DualShock 2 overlay is attached over the game by the core side
      * (ShellMode); leaving the game returns here.
      */
+    /**
+     * v0.21 Nice Try screen (impersonating builds only). With
+     * {@code restoreDeadlineElapsedMs} > 0 the countdown resumes
+     * from that saved deadline (recreate); otherwise a fresh
+     * 30-second countdown starts. Taps (except the URL) and Back
+     * never skip; the URL opens the official repository
+     * externally and the deadline keeps running while away.
+     */
+    void showNiceTry(long restoreDeadlineElapsedMs) {
+        if (niceTryView != null) return;
+        long now = SystemClock.elapsedRealtime();
+        niceTryCountdown = new BuildIntegrity.Countdown();
+        if (restoreDeadlineElapsedMs > 0)
+            niceTryCountdown.restore(restoreDeadlineElapsedMs, now);
+        else
+            niceTryCountdown.start(now);
+        niceTryView = new NiceTryView(this,
+            () -> openExternal(BuildIntegrity.REPO_URL, "GitHub"));
+        niceTryView.setSecondsLeft(
+            niceTryCountdown.remainingSeconds(now));
+        root.addView(niceTryView, new FrameLayout.LayoutParams(-1, -1));
+        niceTryView.bringToFront();
+        ui.removeCallbacks(niceTryTick);
+        ui.post(niceTryTick);
+    }
+
+    /** Countdown served: remove the screen and boot through the
+     *  normal Play path (startup video/preload included), once. */
+    void completeNiceTry() {
+        if (niceTryView != null) root.removeView(niceTryView);
+        niceTryView = null;
+        niceTryCountdown = null;
+        niceTryGatePassed = true;
+        onPlay();
+    }
+
     void onPlay() {
+        // v0.21 integrity check #2: re-check on the Play path
+        // before anything boots. Only the impersonating class
+        // (official package name, non-official signer) waits on
+        // the Nice Try screen - every Play press. Official and
+        // honest unofficial builds go straight through. The one
+        // Play press that just served the countdown passes via
+        // niceTryGatePassed (consumed here, so the next Play
+        // press waits again).
+        if (niceTryView != null) return;
+        boolean gatePassed = niceTryGatePassed;
+        niceTryGatePassed = false;
+        if (!gatePassed) {
+            integrityAtLaunch = IntegrityCheck.check(this);
+            if (BuildIntegrity.requiresCountdown(integrityAtLaunch.kind)) {
+                showNiceTry(0);
+                return;
+            }
+        }
         // Normally a no-op here (the home status already ran the lazy
         // serial migration); it never gates or fails Play either way.
         ensureSerialDetected();
@@ -1913,7 +2053,11 @@ public class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(-1, dp(50));
         arLp.setMargins(0, dp(8), 0, 0); ctl.addView(resetArt, arLp);
+        String unofficialSettings =
+            BuildIntegrity.unofficialLabel(integrityKind());
         TextView about = tv("Created by Satirr Dev \u00B7 YouTube: Satirr Dev (@tirrdev). "
+            + (unofficialSettings.isEmpty() ? ""
+                : unofficialSettings + ". ")
             + "Original launcher code; official artwork comes from your ISO/copy, not bundled.",
             13, 0xFFBBBBBB, false);
         about.setPadding(0, dp(16), 0, dp(4));
@@ -1981,7 +2125,22 @@ public class MainActivity extends Activity {
             + "PlayStation, PS2 and Tekken are trademarks of their "
             + "respective owners; this is an unofficial fan project and "
             + "is not affiliated with Sony or Bandai Namco. The app "
-            + "works fully offline and asks for no permissions.",
+            + "works fully offline and asks for no permissions."
+            + "\n\nBuild: " + BuildIntegrity.label(integrityKind())
+            + ". Created by Satirr Dev. Building this app from its "
+            + "public GPL-3.0 source is welcome: keep the credits "
+            + "and license intact and use your own package name, "
+            + "and your build is a legitimate unofficial build "
+            + "that plays directly. Only a build that keeps the "
+            + "official package name (id.satirr.tekken5native) "
+            + "while being signed by another key - the official "
+            + "APK modified or re-signed - is delayed 30 seconds "
+            + "on Play. That check is a deterrent against credit "
+            + "theft, not a limit on your GPL rights; the app "
+            + "cannot prove from inside an APK whether a fork "
+            + "kept its source credits, so it only detects the "
+            + "official-identity impersonation. Official "
+            + "repository: github.com/satirrdev/tekken5-native.",
             13, 0xFFDDDDDD, false));
     }
 
@@ -2003,6 +2162,10 @@ public class MainActivity extends Activity {
         s.append("Core status: ").append(Armsx2Core.statusText(this)).append('\n');
         s.append("Entry point: our launcher (id.satirr.tekken5native.MainActivity); ")
          .append("core runs in the :core process, shell mode\n");
+        s.append("Created by Satirr Dev\n");
+        if (integrityAtLaunch == null)
+            integrityAtLaunch = IntegrityCheck.check(this);
+        s.append(integrityAtLaunch.diagnosticsLine()).append('\n');
         GpuProbe.Result gpu = GpuProbe.probe();
         s.append("GPU (launcher probe): ")
             .append(gpu.detected() ? gpu.renderer : "not detected yet")
@@ -2412,6 +2575,10 @@ public class MainActivity extends Activity {
         if (touchPreview != null) touchPreview.reloadLayout();
     }
     @Override public void onBackPressed() {
+        // v0.21: Back never skips the Nice Try countdown; the
+        // screen simply stays until the deadline (no crash, no
+        // exit into the game).
+        if (niceTryView != null) return;
         if (layoutEditor != null) { closeLayoutEditor(); return; }
         super.onBackPressed();
     }
