@@ -47,11 +47,11 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.18** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.19** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 18 / versionName 0.18,
+`id.satirr.tekken5native`, versionCode 19 / versionName 0.19,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot

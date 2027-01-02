@@ -87,6 +87,52 @@ public final class PadMapping {
         return new float[]{clamp(x * k), clamp(y * k)};
     }
 
+    /** ARMSX2 STICK_DIGITAL_THRESHOLD: digital translation fires
+     *  per direction at half travel; diagonals emit two codes. */
+    public static final float DIGITAL_THRESHOLD = 0.5f;
+    public static final int FULL_PRESS = 32767;
+    // Android KeyEvent codes the core maps (TouchButtonId), kept as
+    // plain ints so this stays Android-free and host-testable.
+    public static final int CODE_DPAD_UP = 19, CODE_DPAD_DOWN = 20,
+        CODE_DPAD_LEFT = 21, CODE_DPAD_RIGHT = 22;
+    public static final int CODE_TRIANGLE = 100, CODE_CIRCLE = 97,
+        CODE_CROSS = 96, CODE_SQUARE = 99;
+
+    /** Stick modes (v0.19): "hybrid" sends the true analog axes AND
+     *  the digital translation at the same time (left stick: D-pad;
+     *  Tekken 5 fight reads D-pad, Starblade reads analog, so both
+     *  scenes work from one pad). "analog" axes only, "dpad"/"face"
+     *  digital only. */
+    public static boolean stickAnalogOut(String mode) {
+        return "analog".equals(mode) || "hybrid".equals(mode);
+    }
+    public static boolean stickDigitalOut(String mode) {
+        return "dpad".equals(mode) || "face".equals(mode)
+            || "hybrid".equals(mode);
+    }
+    /** Half-axis values {x+, x-, y+, y-} in 0..32767. */
+    public static int[] stickAnalogHalfValues(float x, float y) {
+        return new int[]{half(x), half(-x), half(y), half(-y)};
+    }
+    private static int half(float v) {
+        return v <= 0f ? 0 : Math.min(FULL_PRESS, Math.round(v * FULL_PRESS));
+    }
+    /** Digital codes for a stick position under a mode, or empty.
+     *  Hybrid on the left stick translates to D-pad directions. */
+    public static int[] stickDigitalCodes(String mode, boolean left,
+                                          float x, float y) {
+        if (!stickDigitalOut(mode)) return new int[0];
+        boolean face = "face".equals(mode);
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        if (y <= -DIGITAL_THRESHOLD) out.add(face ? CODE_TRIANGLE : CODE_DPAD_UP);
+        if (y >= DIGITAL_THRESHOLD) out.add(face ? CODE_CROSS : CODE_DPAD_DOWN);
+        if (x <= -DIGITAL_THRESHOLD) out.add(face ? CODE_SQUARE : CODE_DPAD_LEFT);
+        if (x >= DIGITAL_THRESHOLD) out.add(face ? CODE_CIRCLE : CODE_DPAD_RIGHT);
+        int[] r = new int[out.size()];
+        for (int i = 0; i < r.length; i++) r[i] = out.get(i);
+        return r;
+    }
+
     static float clamp(float v) {
         return v < -1f ? -1f : v > 1f ? 1f : v;
     }

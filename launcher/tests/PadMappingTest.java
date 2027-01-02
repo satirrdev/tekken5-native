@@ -89,6 +89,32 @@ public class PadMappingTest {
         v = PadMapping.stickValues(50f, 50f, 0f); // degenerate radius
         check("stick zero radius safe", v[0] == 0f && v[1] == 0f, Arrays.toString(v));
 
+        // v0.19 Hybrid left pad: analog axes AND D-pad codes together.
+        check("hybrid analog out", PadMapping.stickAnalogOut("hybrid"), "hybrid");
+        check("hybrid digital out", PadMapping.stickDigitalOut("hybrid"), "hybrid");
+        check("analog no digital", !PadMapping.stickDigitalOut("analog"), "analog");
+        check("dpad no analog", !PadMapping.stickAnalogOut("dpad"), "dpad");
+        int[] hc = PadMapping.stickDigitalCodes("hybrid", true, 0.9f, -0.9f);
+        check("hybrid diagonal two dpad codes",
+              hc.length == 2 && hc[0] == PadMapping.CODE_DPAD_UP
+              && hc[1] == PadMapping.CODE_DPAD_RIGHT, Arrays.toString(hc));
+        int[] hv = PadMapping.stickAnalogHalfValues(0.9f, -0.9f);
+        check("hybrid analog half values same event",
+              hv[0] > 29000 && hv[3] > 29000 && hv[1] == 0 && hv[2] == 0,
+              Arrays.toString(hv));
+        check("hybrid below threshold no digital",
+              PadMapping.stickDigitalCodes("hybrid", true, 0.49f, 0f).length == 0,
+              "0.49");
+        check("hybrid at threshold digital",
+              PadMapping.stickDigitalCodes("hybrid", true, 0.5f, 0f).length == 1,
+              "0.5");
+        check("hybrid centre nothing",
+              PadMapping.stickDigitalCodes("hybrid", true, 0f, 0f).length == 0
+              && PadMapping.stickAnalogHalfValues(0f, 0f)[0] == 0, "centre");
+        int[] fc = PadMapping.stickDigitalCodes("face", true, 0f, -1f);
+        check("face up is Triangle", fc.length == 1
+              && fc[0] == PadMapping.CODE_TRIANGLE, Arrays.toString(fc));
+
         System.out.println("checks=" + checks + " failures=" + failures);
         if (failures > 0) System.exit(1);
     }

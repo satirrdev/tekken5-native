@@ -9,7 +9,7 @@ import java.util.Map;
  * can verify it on the host, like PadMapping.
  *
  * Storage: one SharedPreferences string "ctl_layout_v1":
- *   1;DPAD=12,-30;FACE=-8,15,1100;TRIANGLE=0,-6;LSTICK=20,40,900
+ *   1;FACE=-8,15,1100;TRIANGLE=0,-6;LSTICK=20,40,900
  * The leading 1 is the format version. Each entry is
  * UNIT=dx,dy[,scale] in per-mille: dx shifts the unit centre by
  * dx/1000 of the view width from its default anchor, dy by dy/1000
@@ -19,8 +19,10 @@ import java.util.Map;
  * anchors stay sensible on other aspect ratios/resolutions and a
  * global controls-size change never moves element centres.
  *
- * Units: groups DPAD (always a group), FACE, LTRIG, RTRIG, SYS and
- * the sticks LSTICK/RSTICK; single buttons TRIANGLE/CIRCLE/CROSS/
+ * Units: groups FACE, LTRIG, RTRIG, SYS and the left stick
+ * LSTICK (v0.19: the left pad sits where the D-pad was; there is
+ * no separate D-pad and no right stick); single buttons
+ * TRIANGLE/CIRCLE/CROSS/
  * SQUARE, L2/L1, R1/R2, SELECT/START. An element's effective
  * offset is group + single, its effective scale group x single, so
  * moving a group after tweaking one button keeps the tweak.
@@ -39,7 +41,7 @@ public final class ControlLayout {
     public static final int MAX_SCALE = 1600;
 
     public static final String[] GROUPS =
-        {"DPAD", "FACE", "LTRIG", "RTRIG", "SYS", "LSTICK", "RSTICK"};
+        {"FACE", "LTRIG", "RTRIG", "SYS", "LSTICK"};
     public static final String[] SINGLES =
         {"TRIANGLE", "CIRCLE", "CROSS", "SQUARE",
          "L2", "L1", "R1", "R2", "SELECT", "START"};
@@ -47,9 +49,6 @@ public final class ControlLayout {
     /** Element name -> its group unit, or null for sticks/unknown. */
     public static String groupOf(String element) {
         switch (element) {
-            case "UP": case "DOWN": case "LEFT": case "RIGHT":
-            case "CENTER":
-                return "DPAD";
             case "TRIANGLE": case "CIRCLE": case "CROSS": case "SQUARE":
                 return "FACE";
             case "L2": case "L1": return "LTRIG";
@@ -98,6 +97,7 @@ public final class ControlLayout {
     /** Parse a stored string; never throws, broken input = default. */
     public static Layout parse(String s) {
         Layout layout = new Layout();
+        String legacyDpad = null;
         if (s == null) return layout;
         String[] parts = s.trim().split(";");
         for (int i = 0; i < parts.length; i++) {
@@ -107,6 +107,13 @@ public final class ControlLayout {
             int eq = part.indexOf('=');
             if (eq <= 0) continue;
             String name = part.substring(0, eq).trim();
+            // v0.19 legacy migration: the old DPAD unit's offset was
+            // relative to the D-pad anchor, which is exactly where
+            // the left pad now sits, so it becomes LSTICK (winning
+            // over a stored LSTICK offset from the old lower anchor).
+            // The removed RSTICK is dropped silently.
+            if (name.equals("RSTICK")) continue;
+            if (name.equals("DPAD")) { legacyDpad = part.substring(eq + 1); continue; }
             if (!isUnit(name)) continue;
             String[] nums = part.substring(eq + 1).split(",");
             try {
@@ -118,6 +125,14 @@ public final class ControlLayout {
             } catch (RuntimeException ignored) {
                 // Broken entry: skip it, keep the rest of the layout.
             }
+        }
+        if (legacyDpad != null) {
+            String[] nums = legacyDpad.split(",");
+            try {
+                layout.set("LSTICK", Integer.parseInt(nums[0].trim()),
+                    nums.length > 1 ? Integer.parseInt(nums[1].trim()) : 0,
+                    nums.length > 2 ? Integer.parseInt(nums[2].trim()) : 1000);
+            } catch (RuntimeException ignored) {}
         }
         return layout;
     }
@@ -152,9 +167,9 @@ public final class ControlLayout {
         };
     }
 
-    /** Effective unit for a stick ("LSTICK"/"RSTICK"). */
+    /** Effective unit for the left stick (only stick since v0.19). */
     public static int[] effectiveStick(Layout layout, boolean left) {
-        Unit u = layout.get(left ? "LSTICK" : "RSTICK");
+        Unit u = layout.get("LSTICK");
         return new int[]{u.dx, u.dy, u.scale};
     }
 }

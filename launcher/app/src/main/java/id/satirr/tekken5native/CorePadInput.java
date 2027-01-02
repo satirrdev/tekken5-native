@@ -43,39 +43,43 @@ public final class CorePadInput implements TouchControlsView.Listener {
     private final Set<String> prevPressed = new HashSet<>();
     private final int[] prevAxes = new int[8]; // LX+,LX-,LY+,LY-,RX+,RX-,RY+,RY-
     private final Set<Integer> prevDigitalL = new HashSet<>();
-    private final Set<Integer> prevDigitalR = new HashSet<>();
+    private final Set<String> loggedHybridKeys = new HashSet<>();
     private boolean loggedFirstPress;
     // v0.16: first-axis is logged per stick+mode+code, not once
     // per stick - the user reported the left stick still dead in
     // v0.15 and a single early line could not prove which
     // directions/codes ever reached the core.
     private final Set<String> loggedAxisKeys = new HashSet<>();
-    // v0.15 ARMSX2 stick modes; v0.16 default is pure Analog on
-    // both sticks (user instruction), with D-Pad / Face Buttons
-    // still selectable in Settings. Tekken 5 may ignore pure
-    // analog for movement - the Settings note says so.
-    private String leftMode = "analog";
-    private String rightMode = "analog";
+    // v0.19: one left pad only (no separate D-pad, no right
+    // stick). Default Hybrid (user instruction 2 Jan): true
+    // analog axes AND D-pad translation together, because the
+    // Tekken 5 fight reads D-pad while Starblade reads analog -
+    // proven on a real PS2 emulator by the user. Analog / D-Pad /
+    // Face Buttons remain selectable in Settings.
+    private String leftMode = "hybrid";
     // Last-input status for Diagnostics (read via ShellMode log).
     public static volatile String lastInput = "none yet";
     public static volatile String lastAxes = "LX 0.00 LY 0.00 RX 0.00 RY 0.00";
     public static volatile String peakAxes = "LX 0.00 LY 0.00 RX 0.00 RY 0.00";
     private float peakLX, peakLY, peakRX, peakRY;
-    public static volatile String stickModes = "left=analog right=analog";
+    public static volatile String stickModes = "left=hybrid";
     public static volatile long inputEvents = 0;
 
+    /** Right argument kept for call-site compatibility; there is
+     *  no right stick since v0.19 and it is ignored. */
     public void setStickModes(String left, String right) {
-        String l = normMode(left, "analog");
-        String r = normMode(right, "analog");
-        if (!l.equals(leftMode) || !r.equals(rightMode)) {
-            releaseStick(true); releaseStick(false);
-            leftMode = l; rightMode = r;
+        String l = normMode(left, "hybrid");
+        if (!l.equals(leftMode)) {
+            releaseStick(true);
+            leftMode = l;
             loggedAxisKeys.clear();
+            loggedHybridKeys.clear();
         }
-        stickModes = "left=" + leftMode + " right=" + rightMode;
+        stickModes = "left=" + leftMode;
     }
     private static String normMode(String m, String def) {
-        return ("analog".equals(m) || "dpad".equals(m) || "face".equals(m)) ? m : def;
+        return ("hybrid".equals(m) || "analog".equals(m)
+            || "dpad".equals(m) || "face".equals(m)) ? m : def;
     }
 
     /** Overlay element name -> core pad code, or -1 when unknown. */
@@ -158,16 +162,20 @@ public final class CorePadInput implements TouchControlsView.Listener {
         peakAxes = String.format(java.util.Locale.US,
             "LX %.2f LY %.2f RX %.2f RY %.2f", peakLX, peakLY, peakRX, peakRY);
         processStick(true, lx, ly);
-        processStick(false, rx, ry);
     }
 
     private void processStick(boolean left, float x, float y) {
-        String mode = left ? leftMode : rightMode;
-        String owner = left ? "shell-stick-l" : "shell-stick-r";
-        int base = left ? 0 : 4;
-        if ("analog".equals(mode)) {
-            releaseDigital(left, owner);
-            int[] vals = {half(x), half(-x), half(y), half(-y)};
+        // v0.19 owners are split analog vs digital
+        // ("shell-stick-l" / "shell-stick-l-dig") so neither side
+        // can release or de-dupe-swallow the other, and both stay
+        // separate from overlay buttons ("shell-touch"): holding
+        // a face button + left pad, or releasing one, never
+        // touches the other.
+        String mode = leftMode;
+        String analogOwner = "shell-stick-l";
+        String digitalOwner = "shell-stick-l-dig";
+        if (PadMapping.stickAnalogOut(mode)) {
+            int[] vals = PadMapping.stickAnalogHalfValues(x, y);
             for (int i = 0; i < 4; i++) {
                 // v0.16 re-emit: send every half-axis on every touch
                 // event, not only on change. A first emit dropped
@@ -175,51 +183,73 @@ public final class CorePadInput implements TouchControlsView.Listener {
                 // swallowed by the merge-layer de-dupe and a held
                 // stick then never landed - the left-stick-dead
                 // class. shellPadSetOwner forces past the de-dupe.
-                prevAxes[base + i] = vals[i];
-                sendAxis(owner, AXIS_CODES[base + i], vals[i], left, mode, x, y);
+                prevAxes[i] = vals[i];
+                sendAxis(analogOwner, AXIS_CODES[i], vals[i], left, mode, x, y);
             }
+        } else {
+            for (int i = 0; i < 4; i++) {
+                if (prevAxes[i] != 0) {
+                    prevAxes[i] = 0;
+                    sendAxis(analogOwner, AXIS_CODES[i], 0, left, mode, x, y);
+                }
+            }
+        }
+        if (!PadMapping.stickDigitalOut(mode)) {
+            releaseDigital(left, digitalOwner);
             return;
         }
-        // Digital modes: release any analog half-axis first.
-        for (int i = 0; i < 4; i++) {
-            if (prevAxes[base + i] != 0) {
-                prevAxes[base + i] = 0;
-                sendAxis(owner, AXIS_CODES[base + i], 0, left, mode, x, y);
-            }
-        }
-        // ARMSX2 STICK_DIGITAL_THRESHOLD = 0.5 per direction;
-        // diagonals emit two codes at once.
+        // ARMSX2 threshold 0.5 per direction (PadMapping);
+        // diagonals emit two codes at once. Hybrid reaches here
+        // with the analog axes above already sent in the same
+        // event - that simultaneity is the whole point.
         Set<Integer> next = new HashSet<>();
-        boolean face = "face".equals(mode);
-        if (y <= -0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_Y : KeyEvent.KEYCODE_DPAD_UP);
-        if (y >= 0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_A : KeyEvent.KEYCODE_DPAD_DOWN);
-        if (x <= -0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_X : KeyEvent.KEYCODE_DPAD_LEFT);
-        if (x >= 0.5f) next.add(face ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_DPAD_RIGHT);
-        Set<Integer> prev = left ? prevDigitalL : prevDigitalR;
-        for (int code : prev) if (!next.contains(code)) sendDigital(owner, code, false, left, mode, x, y);
+        for (int code : PadMapping.stickDigitalCodes(mode, left, x, y))
+            next.add(code);
+        for (int code : prevDigitalL)
+            if (!next.contains(code))
+                sendDigital(digitalOwner, code, false, left, mode, x, y);
         // v0.16 re-emit held digital codes on every touch event
         // (see analog branch): a dropped first press must not be
         // de-duped away for the whole hold.
-        for (int code : next) sendDigital(owner, code, true, left, mode, x, y);
-        prev.clear(); prev.addAll(next);
+        for (int code : next) {
+            sendDigital(digitalOwner, code, true, left, mode, x, y);
+            if ("hybrid".equals(mode)) noteHybrid(code, x, y);
+        }
+        prevDigitalL.clear(); prevDigitalL.addAll(next);
+    }
+
+    /** v0.19 proof line: analog axis and digital code left in the
+     *  same touch event, once per digital code. */
+    private void noteHybrid(int digitalCode, float x, float y) {
+        if (!loggedHybridKeys.add("hybrid:" + digitalCode)) return;
+        int[] vals = PadMapping.stickAnalogHalfValues(x, y);
+        int analogCode = -1, analogValue = 0;
+        for (int i = 0; i < 4; i++)
+            if (vals[i] > analogValue) { analogValue = vals[i]; analogCode = AXIS_CODES[i]; }
+        String line = "@@SHELLPAD@@ hybrid L analogCode=" + analogCode
+            + " analogValue=" + analogValue
+            + " digitalCode=" + digitalCode
+            + String.format(java.util.Locale.US, " x=%.2f y=%.2f", x, y)
+            + " hasActiveVM=" + NativeApp.hasActiveVM();
+        Log.i("Tekken5Native", line);
+        try { NativeApp.emulog(line); } catch (Throwable ignored) {}
     }
 
     private void releaseDigital(boolean left, String owner) {
-        Set<Integer> prev = left ? prevDigitalL : prevDigitalR;
-        for (int code : prev) sendDigital(owner, code, false, left, "analog", 0f, 0f);
-        prev.clear();
+        for (int code : prevDigitalL)
+            sendDigital(owner, code, false, left, leftMode, 0f, 0f);
+        prevDigitalL.clear();
     }
 
     private void releaseStick(boolean left) {
-        String owner = left ? "shell-stick-l" : "shell-stick-r";
-        int base = left ? 0 : 4;
         for (int i = 0; i < 4; i++) {
-            if (prevAxes[base + i] != 0) {
-                prevAxes[base + i] = 0;
-                sendAxis(owner, AXIS_CODES[base + i], 0, left, "release", 0f, 0f);
+            if (prevAxes[i] != 0) {
+                prevAxes[i] = 0;
+                sendAxis("shell-stick-l", AXIS_CODES[i], 0, left,
+                    "release", 0f, 0f);
             }
         }
-        releaseDigital(left, owner);
+        releaseDigital(left, "shell-stick-l-dig");
     }
 
     private void noteFirstAxis(boolean left, String mode, int code, int value, float x, float y) {
@@ -239,7 +269,7 @@ public final class CorePadInput implements TouchControlsView.Listener {
             com.armsx2.ui.touch.TouchControls.INSTANCE
                 .shellPadSetOwner(owner, code, value > 0, value);
             if (value > 0) {
-                lastInput = (left ? "Left stick" : "Right stick") + " " + mode
+                lastInput = (left ? "Left pad" : "Left pad") + " " + mode
                     + " code " + code + " value " + value;
                 noteFirstAxis(left, mode, code, value, x, y);
             }
@@ -252,7 +282,7 @@ public final class CorePadInput implements TouchControlsView.Listener {
 
     private void sendDigital(String owner, int code, boolean down, boolean left, String mode, float x, float y) {
         inputEvents++;
-        lastInput = (left ? "Left stick" : "Right stick") + " " + mode
+        lastInput = (left ? "Left pad" : "Left pad") + " " + mode
             + " code " + code + (down ? " down" : " up");
         try {
             com.armsx2.ui.touch.TouchControls.INSTANCE

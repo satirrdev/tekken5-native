@@ -50,7 +50,7 @@ import com.armsx2.R;
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
-    static final String VERSION = "0.18";
+    static final String VERSION = "0.19";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -133,6 +133,7 @@ public class MainActivity extends Activity {
         migrateV012Defaults();
         migrateV014Renderer();
         migrateV016StickModes();
+        migrateV019StickMode();
         buildHome();
     }
 
@@ -211,6 +212,24 @@ public class MainActivity extends Activity {
                 ed.putString(key, "Analog");
         }
         ed.putBoolean("v016_stick_modes_migrated", true);
+        ed.apply();
+    }
+
+    /**
+     * v0.19: one left pad (no separate D-pad, no right stick),
+     * default Hybrid - analog axes plus D-pad translation at
+     * once (user instruction 2 Jan; the fight reads D-pad,
+     * Starblade reads analog). An explicit Left choice from
+     * Settings is kept; anything never chosen explicitly (the
+     * v0.16 Analog default included) migrates to Hybrid. The
+     * right-stick keys are dead and simply stop being read.
+     */
+    void migrateV019StickMode() {
+        if (prefs.getBoolean("v019_stick_mode_migrated", false)) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        if (!prefs.getBoolean("left_stick_mode_explicit", false))
+            ed.putString("left_stick_mode", "Hybrid");
+        ed.putBoolean("v019_stick_mode_migrated", true);
         ed.apply();
     }
 
@@ -629,8 +648,7 @@ public class MainActivity extends Activity {
             + " \u00B7 Mute " + (prefs.getBoolean("mute", false) ? "on" : "off")
             + " \u00B7 Cheats " + (prefs.getBoolean("cheats_enabled", false)
                 ? "on (" + cheatEnabledNames().size() + " enabled)" : "off")
-            + " \u00B7 Left stick " + prefs.getString("left_stick_mode", "Analog")
-            + " \u00B7 Right stick " + prefs.getString("right_stick_mode", "Analog")
+            + " \u00B7 Left pad " + prefs.getString("left_stick_mode", "Hybrid")
             + " \u00B7 BIOS " + prefs.getString("bios_source", "openps2bios");
     }
 
@@ -710,12 +728,10 @@ public class MainActivity extends Activity {
         i.putExtra(ShellContract.EXTRA_CTL_SIZE, prefs.getInt("ctl_size", 100));
         i.putExtra(ShellContract.EXTRA_CTL_OPACITY,
             prefs.getInt("ctl_opacity", 60));
-        // v0.16 ARMSX2 stick modes (default: pure Analog on both
-        // sticks; D-Pad / Face Buttons remain selectable).
+        // v0.19 left pad mode (default Hybrid; Analog / D-Pad /
+        // Face Buttons remain selectable). No right stick.
         i.putExtra(ShellContract.EXTRA_LEFT_STICK_MODE,
-            stickModeValue(prefs.getString("left_stick_mode", "Analog")));
-        i.putExtra(ShellContract.EXTRA_RIGHT_STICK_MODE,
-            stickModeValue(prefs.getString("right_stick_mode", "Analog")));
+            stickModeValue(prefs.getString("left_stick_mode", "Hybrid")));
         // Unique per Play press: lets the core distinguish this fresh
         // session from Android restoring the previous session's
         // intent after Exit (which must not boot the game again).
@@ -731,7 +747,8 @@ public class MainActivity extends Activity {
     static String stickModeValue(String label) {
         if ("Analog".equals(label)) return "analog";
         if ("Face Buttons".equals(label)) return "face";
-        return "dpad";
+        if ("D-Pad".equals(label)) return "dpad";
+        return "hybrid";
     }
 
     String coreRendererValue() {
@@ -1669,28 +1686,24 @@ public class MainActivity extends Activity {
 
         // Interactive multi-touch DualShock 2 touch-layout preview.
         ctl.addView(tv("DualShock 2 touch layout preview \u2014 press the buttons, "
-            + "move both analog sticks (multi-touch):", 13, 0xFFBBBBBB, false));
+            + "move the left pad (multi-touch):", 13, 0xFFBBBBBB, false));
         touchPreview = new TouchControlsView(this);
         touchPreview.setPreviewMode(true);
         touchPreview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(300)));
         touchPreview.setBackground(bg(0xFF0A0A0C, 4, 0xFF2A2A2E));
         ctl.addView(touchPreview);
-        spinnerRow(ctl, "Left stick mode", "left_stick_mode",
-            new String[]{"Analog", "D-Pad", "Face Buttons"}, "Analog",
+        spinnerRow(ctl, "Left pad mode", "left_stick_mode",
+            new String[]{"Hybrid", "Analog", "D-Pad", "Face Buttons"}, "Hybrid",
             () -> prefs.edit().putBoolean("left_stick_mode_explicit", true).apply());
-        spinnerRow(ctl, "Right stick mode", "right_stick_mode",
-            new String[]{"Analog", "Face Buttons", "D-Pad"}, "Analog",
-            () -> prefs.edit().putBoolean("right_stick_mode_explicit", true).apply());
-        TextView stickNote = tv("Stick modes use the ARMSX2 pad "
-            + "settings: D-Pad sends D-pad directions past half "
-            + "travel, Face Buttons sends Triangle/Circle/Cross/"
-            + "Square, Analog sends the true analog axes. Both "
-            + "sticks default to Analog (pure analog). Note: Tekken 5 "
-            + "may ignore pure analog for character movement - if a "
-            + "stick does not move anything, switch Left to D-Pad "
-            + "(movement) or Right to Face Buttons (attacks). "
-            + "Deadzone 0.05, AxisScale 1.33, "
-            + "Pad1 DualShock2 - the ARMSX2 pad defaults.",
+        TextView stickNote = tv("One left pad where the D-pad used "
+            + "to be; there is no separate D-pad and no right stick. "
+            + "Hybrid (default) sends the true analog axes and "
+            + "D-pad directions past half travel at the same time: "
+            + "the Tekken 5 fight reads the D-pad, Starblade reads "
+            + "analog, so both work from one pad. Analog, D-Pad and "
+            + "Face Buttons send only one side. Deadzone 0.05, "
+            + "AxisScale 1.33, Pad1 DualShock2 - the ARMSX2 pad "
+            + "defaults.",
             13, 0xFFBBBBBB, false);
         stickNote.setPadding(0, dp(4), 0, dp(6));
         ctl.addView(stickNote);
@@ -1717,13 +1730,16 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, dp(50));
         rlLp.setMargins(0, dp(8), 0, 0);
         ctl.addView(resetLayout, rlLp);
-        TextView cnote = tv("Full DualShock 2 layout: D-pad and left analog stick on the "
-            + "left, Triangle/Circle/Cross/Square and the right analog stick on the right, "
-            + "L2/L1 and R1/R2 triggers at the top, Select/Start in the middle. "
-            + "Tekken mapping: Square = LP (left punch), Triangle = RP (right punch), "
-            + "Cross = LK (left kick), Circle = RK (right kick). "
-            + "Double-tap an analog stick knob and keep it held for L3/R3. "
-            + "Sticks have a small deadzone and return to the centre when released.",
+        TextView cnote = tv("Layout: left pad on the left (Hybrid "
+            + "analog + D-pad), Triangle/Circle/Cross/Square on the "
+            + "right, L2/L1 and R1/R2 triggers at the top, "
+            + "Select/Start in the middle. No separate D-pad, no "
+            + "right stick. Tekken mapping: Square = LP (left "
+            + "punch), Triangle = RP (right punch), Cross = LK "
+            + "(left kick), Circle = RK (right kick). Double-tap "
+            + "the left pad knob and keep it held for L3. The pad "
+            + "has a small deadzone and returns to the centre when "
+            + "released.",
             13, 0xFFBBBBBB, false);
         cnote.setPadding(0, dp(12), 0, 0);
         ctl.addView(cnote);
@@ -1873,12 +1889,12 @@ public class MainActivity extends Activity {
          .append("), port 1 forced to DualShock2, multitap off, "
              + "per-game Pad sections and InputProfileName stripped "
              + "every Play. ")
-         .append("Left stick mode " + prefs.getString("left_stick_mode", "Analog")
-             + ", right stick mode " + prefs.getString("right_stick_mode", "Analog")
-             + " (ARMSX2 pad settings, deadzone 0.05, AxisScale 1.33). "
-             + "Stick proof is in the @@SHELLPAD@@ stick-grab / "
-             + "first-axis (per direction and mode) / "
-             + "apply-native-defaults (peakAxes) lines below. ")
+         .append("Left pad mode " + prefs.getString("left_stick_mode", "Hybrid")
+             + " (no separate D-pad, no right stick; deadzone 0.05, "
+             + "AxisScale 1.33). Stick proof is in the @@SHELLPAD@@ "
+             + "stick-grab / first-axis / hybrid (analog+digital "
+             + "together) / apply-native-defaults (peakAxes) lines "
+             + "below. ")
          .append("If buttons light up red but the game does not "
              + "react, check the @@SHELLPAD@@ lines below (extracted "
              + "from the whole emulog, not just its tail).\n");

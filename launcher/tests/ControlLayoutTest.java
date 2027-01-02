@@ -22,28 +22,37 @@ public class ControlLayoutTest {
 
         // Roundtrip.
         ControlLayout.Layout l = ControlLayout.parse(
-            "1;DPAD=12,-30;FACE=-8,15,1100;TRIANGLE=0,-6;LSTICK=20,40,900");
+            "1;FACE=-8,15,1100;TRIANGLE=0,-6;LSTICK=20,40,900");
         eq("roundtrip",
             ControlLayout.serialize(l),
-            "1;DPAD=12,-30;FACE=-8,15,1100;TRIANGLE=0,-6;LSTICK=20,40,900");
+            "1;FACE=-8,15,1100;TRIANGLE=0,-6;LSTICK=20,40,900");
+
+        // v0.19 legacy: DPAD offset becomes LSTICK (same anchor,
+        // wins over old LSTICK either order), RSTICK dropped.
+        ControlLayout.Layout leg = ControlLayout.parse(
+            "1;LSTICK=20,40,900;DPAD=12,-30;RSTICK=50,50");
+        eq("legacy dpad->lstick dx", leg.get("LSTICK").dx, 12);
+        eq("legacy dpad->lstick dy", leg.get("LSTICK").dy, -30);
+        check("legacy rstick dropped",
+            !ControlLayout.serialize(leg).contains("RSTICK"));
+        ControlLayout.Layout leg2 = ControlLayout.parse(
+            "1;DPAD=12,-30;LSTICK=20,40,900");
+        eq("legacy order-independent", leg2.get("LSTICK").dx, 12);
 
         // Clamps + duplicate last wins.
         ControlLayout.Layout c = ControlLayout.parse(
             "1;FACE=9999,-9999,9999;FACE=1,2,100");
         eq("clamp dx", c.get("FACE").dx, 1);
         eq("clamp scale", c.get("FACE").scale, 700);
-        ControlLayout.Layout big = ControlLayout.parse("1;DPAD=9999,-9999");
-        eq("offset clamp hi", big.get("DPAD").dx, 600);
-        eq("offset clamp lo", big.get("DPAD").dy, -600);
+        ControlLayout.Layout big = ControlLayout.parse("1;LSTICK=9999,-9999");
+        eq("offset clamp hi", big.get("LSTICK").dx, 600);
+        eq("offset clamp lo", big.get("LSTICK").dy, -600);
 
         // Group + single composition.
         int[] eff = ControlLayout.effective(l, "TRIANGLE");
         eq("eff dx", eff[0], -8);
         eq("eff dy", eff[1], 9);
         eq("eff scale", eff[2], 1100);
-        int[] dpad = ControlLayout.effective(l, "UP");
-        eq("dpad dx", dpad[0], 12);
-        eq("dpad dy", dpad[1], -30);
         int[] stick = ControlLayout.effectiveStick(l, true);
         eq("stick dx", stick[0], 20);
         eq("stick scale", stick[2], 900);

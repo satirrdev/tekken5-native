@@ -13,10 +13,14 @@ import android.view.View;
 import java.util.*;
 
 /**
- * DualShock 2 style touch-control overlay (v0.3, user correction 31 Dec):
- * D-pad + left analog stick on the left, Triangle/Circle/Cross/Square
- * diamond + right analog stick on the right, L2/L1 and R1/R2 shoulder
- * triggers along the top edge, small Select/Start in the middle. The face
+ * Touch-control overlay (v0.19, user correction 2 Jan: "dpadnya kita
+ * sulap aja jadi left pad, right pad kita hilangkan"): one left pad
+ * where the D-pad used to sit, Triangle/Circle/Cross/Square diamond
+ * on the right, L2/L1 and R1/R2 shoulder triggers along the top
+ * edge, small Select/Start in the middle. No separate D-pad and no
+ * right stick: the left pad runs Hybrid (true analog axes plus
+ * D-pad translation at once, see CorePadInput), so Starblade and
+ * the Tekken 5 fight both read it. The face
  * symbols are drawn by this code (own vector shapes, classic colours); no
  * Sony assets/logos are used. Tekken mapping: Square = LP, Triangle = RP,
  * Cross = LK, Circle = RK (explained in Settings > Controls, not printed
@@ -27,8 +31,8 @@ import java.util.*;
  * the base radius, axis values go to the listener, knob recentres on
  * release); other pointers press whichever buttons they cover, so holding
  * a direction + two face buttons, a trigger + a face button, or a stick +
- * buttons all work at once. Double-tapping a stick knob holds L3/R3 while
- * the second tap stays down. Shared by the Settings preview and the
+ * buttons all work at once. Double-tapping the left knob holds L3
+ * while the second tap stays down. Shared by the Settings preview and the
  * in-game overlay over the core. Opacity/size follow ctl_opacity/ctl_size.
  * All labels are in English.
  */
@@ -76,16 +80,16 @@ public class TouchControlsView extends View {
     // Layout (recomputed in layoutControls()).
     final Map<String, RectF> rects = new LinkedHashMap<>();
     final Set<String> circleButtons = new HashSet<>();
-    float leftStickX, leftStickY, rightStickX, rightStickY, stickBaseR, stickKnobR;
-    float leftBaseR, rightBaseR; // per-stick radius after layout scale
+    float leftStickX, leftStickY, stickBaseR, stickKnobR;
+    float leftBaseR; // left pad radius after layout scale
 
     // Touch state, keyed by pointer id.
     final Set<String> pressed = new HashSet<>();
-    final Map<Integer, String> pointerStick = new HashMap<>(); // id -> "L"/"R"
-    final Map<Integer, String> pointerClick = new HashMap<>(); // id -> "L3"/"R3"
-    float knobLX, knobLY, knobRX, knobRY; // knob offsets in px, 0 = centred
-    float axisLX, axisLY, axisRX, axisRY;
-    long lastTapL, lastTapR;
+    final Map<Integer, String> pointerStick = new HashMap<>(); // id -> "L"
+    final Map<Integer, String> pointerClick = new HashMap<>(); // id -> "L3"
+    float knobLX, knobLY; // knob offsets in px, 0 = centred
+    float axisLX, axisLY;
+    long lastTapL;
 
     public TouchControlsView(Context ctx) {
         super(ctx);
@@ -173,14 +177,8 @@ public class TouchControlsView extends View {
         addRect("L1", edge + trigW + gap, trigY, edge + 2 * trigW + gap, trigY + trigH);
         addRect("R1", w - edge - 2 * trigW - gap, trigY, w - edge - trigW - gap, trigY + trigH);
         addRect("R2", w - edge - trigW, trigY, w - edge, trigY + trigH);
-        // D-pad, left.
-        float dx = dp(110) * s, dy = h * 0.54f;
-        float arm = dp(53) * s, half = dp(19) * s;
-        addRect("UP", dx - half, dy - arm, dx + half, dy - half + dp(4) * s);
-        addRect("DOWN", dx - half, dy + half - dp(4) * s, dx + half, dy + arm);
-        addRect("LEFT", dx - arm, dy - half, dx - half + dp(4) * s, dy + half);
-        addRect("RIGHT", dx + half - dp(4) * s, dy - half, dx + arm, dy + half);
-        addRect("CENTER", dx - half, dy - half, dx + half, dy + half);
+        // v0.19: no separate D-pad; the left pad below sits at the
+        // old D-pad anchor (dp(110), 54% height).
         // Face diamond, right: Triangle top, Circle right, Cross bottom,
         // Square left (DualShock positions).
         float cx = w - dp(110) * s, cy = h * 0.54f;
@@ -189,16 +187,15 @@ public class TouchControlsView extends View {
         addCircle("CIRCLE", cx + off, cy, r);
         addCircle("CROSS", cx, cy + off, r);
         addCircle("SQUARE", cx - off, cy, r);
-        // Analog sticks, lower inner area like a DualShock 2.
-        stickBaseR = dp(42) * s;
-        stickKnobR = dp(24) * s;
-        leftStickX = w * 0.30f; leftStickY = h * 0.82f;
-        rightStickX = w * 0.70f; rightStickY = h * 0.82f;
+        // Left pad at the old D-pad position.
+        stickBaseR = dp(48) * s;
+        stickKnobR = dp(27) * s;
+        leftStickX = dp(110) * s; leftStickY = h * 0.54f;
         // Select/Start, small, middle.
         float pw = dp(64) * s, ph = dp(26) * s, py = h * 0.68f;
         addRect("SELECT", w / 2f - pw - dp(8) * s, py - ph / 2, w / 2f - dp(8) * s, py + ph / 2);
         addRect("START", w / 2f + dp(8) * s, py - ph / 2, w / 2f + pw + dp(8) * s, py + ph / 2);
-        leftBaseR = rightBaseR = stickBaseR;
+        leftBaseR = stickBaseR;
         applyLayoutOffsets(w, h);
     }
 
@@ -242,13 +239,9 @@ public class TouchControlsView extends View {
             r.set(cx - hw, cy - hh, cx + hw, cy + hh);
         }
         int[] le = ControlLayout.effectiveStick(layout, true);
-        int[] re = ControlLayout.effectiveStick(layout, false);
         leftBaseR = stickBaseR * le[2] / 1000f;
-        rightBaseR = stickBaseR * re[2] / 1000f;
         leftStickX = clampCentre(leftStickX + le[0] / 1000f * w, leftBaseR, w);
         leftStickY = clampCentre(leftStickY + le[1] / 1000f * h, leftBaseR, h);
-        rightStickX = clampCentre(rightStickX + re[0] / 1000f * w, rightBaseR, w);
-        rightStickY = clampCentre(rightStickY + re[1] / 1000f * h, rightBaseR, h);
     }
     float clampCentre(float c, float half, float size) {
         float margin = dp(4);
@@ -260,7 +253,6 @@ public class TouchControlsView extends View {
         float sx = 0, sy = 0; int n = 0;
         for (Map.Entry<String, RectF> e : rects.entrySet()) {
             if (!group.equals(ControlLayout.groupOf(e.getKey()))) continue;
-            if (e.getKey().equals("CENTER")) continue;
             sx += e.getValue().centerX(); sy += e.getValue().centerY(); n++;
         }
         return n == 0 ? null : new float[]{sx / n, sy / n};
@@ -268,7 +260,6 @@ public class TouchControlsView extends View {
     /** Current centre of an editable unit (after layout offsets). */
     float[] unitCentre(String unit) {
         if (unit.equals("LSTICK")) return new float[]{leftStickX, leftStickY};
-        if (unit.equals("RSTICK")) return new float[]{rightStickX, rightStickY};
         RectF r = rects.get(unit);
         if (r != null) return new float[]{r.centerX(), r.centerY()};
         return defaultGroupCentre(unit);
@@ -316,8 +307,6 @@ public class TouchControlsView extends View {
         }
         drawStick(c, leftStickX, leftStickY, knobLX, knobLY, "L3",
             pressed.contains("L3"), alpha, s, leftBaseR);
-        drawStick(c, rightStickX, rightStickY, knobRX, knobRY, "R3",
-            pressed.contains("R3"), alpha, s, rightBaseR);
         if (editMode) drawEditGuides(c);
     }
 
@@ -377,14 +366,7 @@ public class TouchControlsView extends View {
     }
 
     String labelFor(String name) {
-        switch (name) {
-            case "UP": return "\u25B2";
-            case "DOWN": return "\u25BC";
-            case "LEFT": return "\u25C0";
-            case "RIGHT": return "\u25B6";
-            case "CENTER": return null;
-            default: return name; // L1/L2/R1/R2/SELECT/START
-        }
+        return name; // L1/L2/R1/R2/SELECT/START
     }
 
     // ---------- Multi-touch ----------
@@ -402,15 +384,10 @@ public class TouchControlsView extends View {
                 if (stick != null && !pointerStick.containsValue(stick)) {
                     pointerStick.put(id, stick);
                     logStickGrab(stick, x, y);
-                    // Double-tap the knob = hold L3/R3 while it stays down.
+                    // Double-tap the knob = hold L3 while it stays down.
                     long now = ev.getEventTime();
-                    if (stick.equals("L")) {
-                        if (now - lastTapL < 350) pointerClick.put(id, "L3");
-                        lastTapL = now;
-                    } else {
-                        if (now - lastTapR < 350) pointerClick.put(id, "R3");
-                        lastTapR = now;
-                    }
+                    if (now - lastTapL < 350) pointerClick.put(id, "L3");
+                    lastTapL = now;
                     moveStick(stick, x, y);
                 }
                 break;
@@ -441,14 +418,13 @@ public class TouchControlsView extends View {
             case MotionEvent.ACTION_CANCEL: {
                 if (action == MotionEvent.ACTION_CANCEL) {
                     pointerStick.clear(); pointerClick.clear();
-                    knobLX = knobLY = knobRX = knobRY = 0f;
+                    knobLX = knobLY = 0f;
                 } else {
                     int id = ev.getPointerId(index);
                     String stick = pointerStick.remove(id);
                     pointerClick.remove(id);
                     if (stick != null && !pointerStick.containsValue(stick)) {
-                        if (stick.equals("L")) { knobLX = 0f; knobLY = 0f; }
-                        else { knobRX = 0f; knobRY = 0f; }
+                        knobLX = 0f; knobLY = 0f;
                     }
                 }
                 break;
@@ -459,16 +435,15 @@ public class TouchControlsView extends View {
         invalidate();
         if (listener != null) {
             listener.onButtonsChanged(PadMapping.maskFor(pressed), new HashSet<>(pressed));
-            listener.onAxesChanged(axisLX, axisLY, axisRX, axisRY);
+            listener.onAxesChanged(axisLX, axisLY, 0f, 0f);
         }
         return true;
     }
 
     /** Which stick base (if any) a point grabs; generous grab radius. */
     String stickAt(float x, float y) {
-        float gl = leftBaseR * 1.6f, gr = rightBaseR * 1.6f;
+        float gl = leftBaseR * 1.6f;
         if (dist2(x, y, leftStickX, leftStickY) <= gl * gl) return "L";
-        if (dist2(x, y, rightStickX, rightStickY) <= gr * gr) return "R";
         return null;
     }
     static float dist2(float x, float y, float cx, float cy) {
@@ -476,33 +451,27 @@ public class TouchControlsView extends View {
         return dx * dx + dy * dy;
     }
 
-    private boolean loggedGrabL, loggedGrabR;
+    private boolean loggedGrabL;
     /** v0.16: prove in emulog that a finger actually grabbed each
      *  stick (first grab per stick per view), so COPY LOG separates
      *  "touch never grabbed" from "core/game ignored it". */
     void logStickGrab(String stick, float x, float y) {
         if (previewMode) return;
-        if (stick.equals("L")) { if (loggedGrabL) return; loggedGrabL = true; }
-        else { if (loggedGrabR) return; loggedGrabR = true; }
+        if (loggedGrabL) return; loggedGrabL = true;
         String line = "@@SHELLPAD@@ stick-grab " + stick
             + " x=" + Math.round(x) + " y=" + Math.round(y)
             + " view=" + getWidth() + "x" + getHeight()
-            + " leftCentre=" + Math.round(leftStickX) + "," + Math.round(leftStickY)
-            + " rightCentre=" + Math.round(rightStickX) + "," + Math.round(rightStickY);
+            + " leftCentre=" + Math.round(leftStickX) + "," + Math.round(leftStickY);
         try { kr.co.iefriends.pcsx2.NativeApp.emulog(line); }
         catch (Throwable ignored) {}
     }
 
     void moveStick(String stick, float x, float y) {
-        float cx = stick.equals("L") ? leftStickX : rightStickX;
-        float cy = stick.equals("L") ? leftStickY : rightStickY;
-        float dx = x - cx, dy = y - cy;
-        float baseR = stick.equals("L") ? leftBaseR : rightBaseR;
-        float max = baseR - stickKnobR * 0.35f;
+        float dx = x - leftStickX, dy = y - leftStickY;
+        float max = leftBaseR - stickKnobR * 0.35f;
         float mag = (float) Math.sqrt(dx * dx + dy * dy);
         if (mag > max && mag > 0f) { dx *= max / mag; dy *= max / mag; }
-        if (stick.equals("L")) { knobLX = dx; knobLY = dy; }
-        else { knobRX = dx; knobRY = dy; }
+        knobLX = dx; knobLY = dy;
     }
 
     void recomputePressed(MotionEvent ev, int action, int upIndex) {
@@ -516,7 +485,6 @@ public class TouchControlsView extends View {
             if (pointerStick.containsKey(id)) continue; // stick fingers press no buttons
             float x = ev.getX(i), y = ev.getY(i);
             for (Map.Entry<String, RectF> e : rects.entrySet()) {
-                if (e.getKey().equals("CENTER")) continue;
                 RectF r = e.getValue();
                 boolean inside = circleButtons.contains(e.getKey())
                     ? dist2(x, y, r.centerX(), r.centerY()) <= (r.width() / 2f) * (r.width() / 2f)
@@ -529,16 +497,14 @@ public class TouchControlsView extends View {
     void updateAxes() {
         float[] l = PadMapping.stickValues(knobLX, knobLY,
             leftBaseR - stickKnobR * 0.35f);
-        float[] r = PadMapping.stickValues(knobRX, knobRY,
-            rightBaseR - stickKnobR * 0.35f);
-        axisLX = l[0]; axisLY = l[1]; axisRX = r[0]; axisRY = r[1];
+        axisLX = l[0]; axisLY = l[1];
     }
 
     /** Release everything (e.g. when leaving the runtime screen). */
     public void releaseAll() {
         pointerStick.clear(); pointerClick.clear(); pressed.clear();
-        knobLX = knobLY = knobRX = knobRY = 0f;
-        axisLX = axisLY = axisRX = axisRY = 0f;
+        knobLX = knobLY = 0f;
+        axisLX = axisLY = 0f;
         invalidate();
         if (listener != null) {
             listener.onButtonsChanged(0, new HashSet<>());
@@ -550,20 +516,15 @@ public class TouchControlsView extends View {
     /** Units the editor can drag in the current mode, hit-test order. */
     String[] editUnits() {
         if (!editSingle)
-            return new String[]{"SYS", "FACE", "LTRIG", "RTRIG",
-                "DPAD", "LSTICK", "RSTICK"};
+            return new String[]{"SYS", "FACE", "LTRIG", "RTRIG", "LSTICK"};
         return new String[]{"SELECT", "START", "TRIANGLE", "CIRCLE",
-            "CROSS", "SQUARE", "L2", "L1", "R1", "R2",
-            "DPAD", "LSTICK", "RSTICK"};
+            "CROSS", "SQUARE", "L2", "L1", "R1", "R2", "LSTICK"};
     }
     /** Bounding box of a unit (members union, stick base circle). */
     RectF unitBounds(String unit) {
         if (unit.equals("LSTICK"))
             return new RectF(leftStickX - leftBaseR, leftStickY - leftBaseR,
                 leftStickX + leftBaseR, leftStickY + leftBaseR);
-        if (unit.equals("RSTICK"))
-            return new RectF(rightStickX - rightBaseR, rightStickY - rightBaseR,
-                rightStickX + rightBaseR, rightStickY + rightBaseR);
         RectF r = rects.get(unit);
         if (r != null) return new RectF(r);
         RectF u = null;
@@ -620,9 +581,7 @@ public class TouchControlsView extends View {
                     // via effective()).
                     float[] c = unitCentre(editDragUnit);
                     int[] eff = editDragUnit.equals("LSTICK")
-                            || editDragUnit.equals("RSTICK")
-                        ? ControlLayout.effectiveStick(layout,
-                            editDragUnit.equals("LSTICK"))
+                        ? ControlLayout.effectiveStick(layout, true)
                         : ControlLayout.effective(layout, editDragUnit);
                     float anchorX = c[0] - eff[0] / 1000f * getWidth();
                     float anchorY = c[1] - eff[1] / 1000f * getHeight();

@@ -92,9 +92,9 @@ object ShellMode {
     @Volatile private var ctlLayout: String = ""
     @Volatile private var ctlSize: Int = 100
     @Volatile private var ctlOpacity: Int = 60
-    // v0.15 ARMSX2 stick modes for the shell overlay.
-    @Volatile private var leftStickMode: String = "analog"
-    @Volatile private var rightStickMode: String = "analog"
+    // v0.19 left pad mode for the shell overlay (Hybrid default;
+    // no separate D-pad, no right stick).
+    @Volatile private var leftStickMode: String = "hybrid"
     @Volatile private var outputResolution: String = "auto"
     private var controlsView: TouchControlsView? = null
     private var pauseButton: Button? = null
@@ -241,29 +241,23 @@ object ShellMode {
         ctlOpacity = intent.getIntExtra(ShellContract.EXTRA_CTL_OPACITY, 60)
         leftStickMode = intent.getStringExtra(
             ShellContract.EXTRA_LEFT_STICK_MODE)
-            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "analog"
-        rightStickMode = intent.getStringExtra(
-            ShellContract.EXTRA_RIGHT_STICK_MODE)
-            ?.takeIf { it == "analog" || it == "dpad" || it == "face" } ?: "analog"
-        // Mirror into the real ARMSX2 pad settings (the user's
-        // request: use ARMSX2 pad settings) + ARMSX2 deadzone
-        // default 0.05 on both sticks.
+            ?.takeIf {
+                it == "hybrid" || it == "analog" || it == "dpad" || it == "face"
+            } ?: "hybrid"
+        // Mirror into the real ARMSX2 pad settings + ARMSX2
+        // deadzone default 0.05. Hybrid has no ARMSX2 physical-pad
+        // equivalent; it mirrors as ANALOG (the shell overlay
+        // itself emits axes + D-pad codes together).
         runCatching {
             val cm = com.armsx2.input.ControllerMappings
             cm.setLeftStickMode(when (leftStickMode) {
-                "analog" -> com.armsx2.input.ControllerMappings.StickMode.ANALOG
                 "face" -> com.armsx2.input.ControllerMappings.StickMode.FACE
-                else -> com.armsx2.input.ControllerMappings.StickMode.DPAD
-            })
-            cm.setRightStickMode(when (rightStickMode) {
-                "analog" -> com.armsx2.input.ControllerMappings.StickMode.ANALOG
-                "face" -> com.armsx2.input.ControllerMappings.StickMode.FACE
-                else -> com.armsx2.input.ControllerMappings.StickMode.DPAD
+                "dpad" -> com.armsx2.input.ControllerMappings.StickMode.DPAD
+                else -> com.armsx2.input.ControllerMappings.StickMode.ANALOG
             })
             cm.setStickDeadzone(true, 0.05f)
-            cm.setStickDeadzone(false, 0.05f)
         }
-        padInput?.setStickModes(leftStickMode, rightStickMode)
+        padInput?.setStickModes(leftStickMode, "hybrid")
         outputResolution = intent.getStringExtra(
             ShellContract.EXTRA_OUTPUT_RESOLUTION)
             ?.takeIf { it == "auto" || it.matches(Regex("[0-9]{2,4}x[0-9]{2,4}")) }
@@ -762,7 +756,7 @@ object ShellMode {
         var controls = controlsView
         if (controls == null) {
             val input = CorePadInput()
-            input.setStickModes(leftStickMode, rightStickMode)
+            input.setStickModes(leftStickMode, "hybrid")
             padInput = input
             controls = TouchControlsView(activity)
             controls.setListener(input)
