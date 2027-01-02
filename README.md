@@ -6,7 +6,7 @@ Tekken 5 (USA, SLUS-21059) disc image on Android phones, including
 low-end Mali / Unisoc devices as well as Adreno / Snapdragon and
 MediaTek devices.
 
-**Created by Satirr Dev** — YouTube: [@tirrdev](https://www.youtube.com/@tirrdev)
+**Created by Satirr Dev** — YouTube: [@tirrdev](https://www.youtube.com/@tirrdev) · Telegram: [NewEra Ports](https://t.me/neweraports) · GitHub: [satirrdev/tekken5-native](https://github.com/satirrdev/tekken5-native)
 
 ## What is inside
 
@@ -29,7 +29,7 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
   shell tree (landscape menu, DualShock 2 touch overlay, English
   Settings/Diagnostics).
 - `gpl/` — GPL-3.0 license text, attribution, removed-components note.
-- `.github/workflows/build-v18.yml` — GitHub Actions CI that builds
+- `.github/workflows/build-v20.yml` — GitHub Actions CI that builds
   the APK and the GPL corresponding-source package.
 
 ## BIOS and game data
@@ -47,11 +47,11 @@ the ARMSX2 frontend as the entry point; v0.9 fixes that.)
 
 ## Build (CI)
 
-Push to `main` or run the **Build Tekken 5 Native v0.19** workflow
+Push to `main` or run the **Build Tekken 5 Native v0.20** workflow
 manually. It uses JDK 21 (Temurin), Android SDK platform 37,
 NDK 29.0.14206865 and CMake 3.31.6, runs
 `:app:assemblePlayRelease` with applicationId
-`id.satirr.tekken5native`, versionCode 19 / versionName 0.19,
+`id.satirr.tekken5native`, versionCode 20 / versionName 0.20,
 verifies the APK (launchable activity is our launcher, no INTERNET
 permission, `libemucore.so` present, no legacy engine library,
 OpenPS2BIOS + license and the startup video present, fast boot

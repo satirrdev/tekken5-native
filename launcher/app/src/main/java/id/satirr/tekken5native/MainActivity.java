@@ -26,7 +26,7 @@ import java.util.*;
 import com.armsx2.R;
 
 /**
- * Tekken 5 Native launcher v0.18 (original shell code; layout/visual
+ * Tekken 5 Native launcher v0.20 (original shell code; layout/visual
  * language follows the PES 6 Native launcher at the user's request;
  * no Bandai Namco assets/logos/covers are bundled).
  *
@@ -50,7 +50,7 @@ import com.armsx2.R;
 public class MainActivity extends Activity {
     static final int REQ_ISO = 41, REQ_BG = 42, REQ_LOGO = 43, REQ_LOG = 45, REQ_BIOS = 46,
         REQ_LSFG_DLL = 48, REQ_CHEAT = 49, REQ_DRIVER = 50;
-    static final String VERSION = "0.19";
+    static final String VERSION = "0.20";
     static final int ACCENT = 0xFFD81E28;
 
     // Persistent pipeline stages (prefs "pipeline_state").
@@ -75,6 +75,14 @@ public class MainActivity extends Activity {
     FrameLayout layoutEditor; // fullscreen button-layout editor (v0.12)
     TextView diagnosticsView;
     String pendingLogText; // captured at SAVE LOG tap, written in onActivityResult
+    // v0.20 Telegram prompt session state: handled = already
+    // dismissed in this activity instance (restored across a
+    // recreate so it never re-shows mid-session); checked mirrors
+    // the checkbox so a recreate while showing keeps the tick.
+    boolean telegramPromptHandled;
+    boolean telegramPromptChecked;
+    AlertDialog telegramDialog;
+    CheckBox telegramCheckBox;
     final Handler ui = new Handler(Looper.getMainLooper());
 
     File gameDir() { File f = new File(getFilesDir(), "game"); f.mkdirs(); return f; }
@@ -134,7 +142,107 @@ public class MainActivity extends Activity {
         migrateV014Renderer();
         migrateV016StickModes();
         migrateV019StickMode();
+        if (saved != null) {
+            telegramPromptHandled =
+                saved.getBoolean("telegram_prompt_handled", false);
+            telegramPromptChecked =
+                saved.getBoolean("telegram_prompt_checked", false);
+        }
         buildHome();
+        // v0.20: Telegram channel prompt on launcher open. Posted
+        // so the home screen is attached first; the dialog is
+        // modal, only ever shows here in the launcher (never in
+        // the core/game process), and once dismissed it does not
+        // block anything.
+        ui.post(() -> maybeShowTelegramPrompt());
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (telegramCheckBox != null)
+            telegramPromptChecked = telegramCheckBox.isChecked();
+        out.putBoolean("telegram_prompt_handled", telegramPromptHandled);
+        out.putBoolean("telegram_prompt_checked", telegramPromptChecked);
+    }
+
+    @Override protected void onDestroy() {
+        if (telegramDialog != null && telegramDialog.isShowing())
+            telegramDialog.dismiss();
+        super.onDestroy();
+    }
+
+    /**
+     * v0.20 Telegram prompt. Shows on launcher open unless the
+     * user previously ticked "Don't show this again" and pressed
+     * either button. The checkbox is a stock Android CheckBox
+     * with NO extra click listener: one tap toggles it exactly
+     * once (a synthetic toggle layer could double-deliver and
+     * land back on the starting value). The dialog is not
+     * cancelable, so OK / Skip for Now are the only exits and
+     * both apply the checkbox state identically; OK additionally
+     * opens the channel in an external app/browser (this app
+     * stays offline, no INTERNET permission). Rules live in
+     * TelegramPrompt and are host-tested in CI.
+     */
+    void maybeShowTelegramPrompt() {
+        if (isFinishing() || isDestroyed()) return;
+        if (telegramDialog != null && telegramDialog.isShowing()) return;
+        boolean dontShow = prefs.getBoolean(
+            TelegramPrompt.PREF_DONT_SHOW, false);
+        if (!TelegramPrompt.shouldShow(dontShow, telegramPromptHandled))
+            return;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(20), dp(24), dp(4));
+        TextView msg = new TextView(this);
+        msg.setText(TelegramPrompt.MESSAGE);
+        msg.setTextSize(17);
+        body.addView(msg);
+        telegramCheckBox = new CheckBox(this);
+        telegramCheckBox.setText(TelegramPrompt.CHECKBOX_LABEL);
+        telegramCheckBox.setTextSize(16);
+        telegramCheckBox.setChecked(telegramPromptChecked);
+        telegramCheckBox.setMinHeight(dp(48));
+        LinearLayout.LayoutParams boxLp =
+            new LinearLayout.LayoutParams(-2, -2);
+        boxLp.setMargins(0, dp(10), 0, 0);
+        body.addView(telegramCheckBox, boxLp);
+        telegramDialog = new AlertDialog.Builder(this)
+            .setView(body)
+            .setCancelable(false)
+            .setPositiveButton(TelegramPrompt.OK_LABEL,
+                (d, w) -> dismissTelegramPrompt(true))
+            .setNegativeButton(TelegramPrompt.SKIP_LABEL,
+                (d, w) -> dismissTelegramPrompt(false))
+            .create();
+        telegramDialog.setCanceledOnTouchOutside(false);
+        telegramDialog.show();
+    }
+
+    void dismissTelegramPrompt(boolean openChannel) {
+        boolean checked = telegramCheckBox != null
+            && telegramCheckBox.isChecked();
+        telegramPromptChecked = checked;
+        telegramPromptHandled = true;
+        // commit(), not apply(): the choice must already be on
+        // disk if the process dies while the external Telegram /
+        // browser app is in front. One boolean, same "settings"
+        // file as every other preference; no older key is touched,
+        // so an upgrade install keeps its settings intact.
+        prefs.edit().putBoolean(TelegramPrompt.PREF_DONT_SHOW,
+            TelegramPrompt.persistOnDismiss(checked)).commit();
+        if (openChannel)
+            openExternal(TelegramPrompt.TELEGRAM_URL, "Telegram");
+    }
+
+    /** Open a link in an external app/browser (offline app: the
+     *  intent is the only way out, no INTERNET permission). */
+    void openExternal(String url, String label) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            alert(label, "No browser/app is available to open " + url);
+        }
     }
 
     /**
@@ -334,16 +442,30 @@ public class MainActivity extends Activity {
         bLp.setMargins(dp(36), 0, 0, dp(30));
         root.addView(bottom, bLp);
 
-        // Credit + YouTube at the bottom-right corner (like PES6)
+        // Credit + social links at the bottom-right corner (like
+        // PES6): YouTube, then the v0.20 GitHub and Telegram logo
+        // buttons in the same row, clear of the menu row below
+        // (this row sits above it) and of the title block left.
         LinearLayout credit = new LinearLayout(this);
         credit.setOrientation(LinearLayout.HORIZONTAL);
         credit.setGravity(Gravity.CENTER_VERTICAL);
         Button yt = btn("\u25B6 YouTube", 0xCC111111, Color.WHITE);
+        yt.setContentDescription("YouTube: Satirr Dev (@tirrdev)");
         yt.setOnClickListener(v -> openYouTube());
-        credit.addView(yt, new LinearLayout.LayoutParams(-2, dp(44)));
+        credit.addView(yt, new LinearLayout.LayoutParams(-2, dp(48)));
+        credit.addView(socialIconButton(SocialIcons.github(),
+            "GitHub: Tekken 5 Native repository",
+            () -> openExternal(TelegramPrompt.GITHUB_URL, "GitHub")));
+        credit.addView(socialIconButton(SocialIcons.telegram(),
+            "Telegram: NewEra Ports channel",
+            () -> openExternal(TelegramPrompt.TELEGRAM_URL, "Telegram")));
         credit.addView(tv("  Created by Satirr Dev", 13, 0xFFDDDDDD, true));
         FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-        cLp.setMargins(0, 0, dp(28), dp(100));
+        // v0.20: raised from dp(100) - with two logo buttons the
+        // row is wider, and at dp(100) it could reach over a long
+        // BIOS status line; at dp(148) it sits beside the title
+        // block, above the status/BIOS lines and the menu row.
+        cLp.setMargins(0, 0, dp(28), dp(148));
         root.addView(credit, cLp);
 
         overlay = new LinearLayout(this);
@@ -358,6 +480,27 @@ public class MainActivity extends Activity {
         setContentView(root);
         applyArtwork();
         refreshStatus();
+    }
+
+    /**
+     * v0.20 social logo button: 48dp square touch target, hand-
+     * drawn vector mark (SocialIcons, no downloaded logo asset),
+     * English accessibility label, opens its link externally.
+     */
+    ImageButton socialIconButton(android.graphics.drawable.Drawable icon,
+            String description, Runnable action) {
+        ImageButton b = new ImageButton(this);
+        b.setImageDrawable(icon);
+        b.setContentDescription(description);
+        b.setBackground(bg(0xCC111111, 8, 0));
+        b.setPadding(dp(7), dp(7), dp(7), dp(7));
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(dp(48), dp(48));
+        lp.setMargins(dp(8), 0, 0, 0);
+        b.setLayoutParams(lp);
+        return b;
     }
 
     void addMenuBtn(LinearLayout row, String label, int width, View.OnClickListener l) {
